@@ -1,0 +1,147 @@
+use std::io::{IsTerminal, Write};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
+
+use anyhow::{Context, Result, bail};
+use clap::{Args, Parser, Subcommand};
+use musie_app::Outcome;
+use musie_domain::{SeparationRequest, WorkerEvent};
+
+#[derive(Parser)]
+#[command(
+    name = "musie",
+    version,
+    about = "Separa músicas em faixas, direto no seu computador"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Separa uma música em voz, bateria, baixo e outros
+    Separate(SeparateArgs),
+}
+
+#[derive(Args)]
+struct SeparateArgs {
+    /// Arquivo MP3, WAV, FLAC, M4A ou OGG
+    input: PathBuf,
+    /// Pasta das faixas (padrão: "<música>-faixas", ao lado do arquivo)
+    #[arg(short, long)]
+    output: Option<PathBuf>,
+    /// Modelo ONNX (padrão: pasta de dados do musie)
+    #[arg(long, env = "MUSIE_MODEL")]
+    model: Option<PathBuf>,
+    /// Biblioteca do ONNX Runtime (padrão: pasta de dados do musie)
+    #[arg(long, env = "MUSIE_RUNTIME")]
+    runtime: Option<PathBuf>,
+    /// Threads de CPU; 0 escolhe automaticamente
+    #[arg(short, long, default_value_t = 0)]
+    threads: usize,
+}
+
+fn main() -> ExitCode {
+    let Command::Separate(args) = Cli::parse().command;
+    match separate(args) {
+        Ok(code) => code,
+        Err(error) => {
+            eprintln!("Erro: {error:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn separate(args: SeparateArgs) -> Result<ExitCode> {
+    let data = data_dir()?;
+    let output_dir = match args.output {
+        Some(path) => path,
+        None => {
+            let name = args.input.file_stem().context("nome de arquivo inválido")?;
+            args.input
+                .with_file_name(format!("{}-faixas", name.to_string_lossy()))
+        }
+    };
+    let request = SeparationRequest {
+        input: existing(&args.input, "a música")?,
+        output_dir,
+        model: existing(
+            &args
+                .model
+                .unwrap_or_else(|| data.join("models/htdemucs.onnx")),
+            "o modelo",
+        )?,
+        runtime: existing(
+            &args
+                .runtime
+                .unwrap_or_else(|| data.join("lib/libonnxruntime.so")),
+            "o ONNX Runtime",
+        )?,
+        threads: args.threads,
+    };
+    let worker = std::env::current_exe()?
+        .with_file_name(format!("musie-worker{}", std::env::consts::EXE_SUFFIX));
+
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&cancelled);
+    ctrlc::set_handler(move || flag.store(true, Ordering::Relaxed))?;
+
+    let started = Instant::now();
+    let interactive = std::io::stderr().is_terminal();
+    let result = musie_app::separate(&worker, &request, &cancelled, |event| {
+        show(event, interactive)
+    });
+    if interactive {
+        eprintln!();
+    }
+    match result? {
+        Outcome::Finished(stems) => {
+            for file in stems {
+                println!("{}", file.path.display());
+            }
+            eprintln!("Pronto em {:.0} s.", started.elapsed().as_secs_f32());
+            Ok(ExitCode::SUCCESS)
+        }
+        Outcome::Cancelled => {
+            eprintln!("Cancelado. Nenhuma faixa foi alterada.");
+            Ok(ExitCode::from(130))
+        }
+    }
+}
+
+fn show(event: &WorkerEvent, interactive: bool) {
+    let text = match event {
+        WorkerEvent::Decoding => "Lendo a música...".to_owned(),
+        WorkerEvent::LoadingModel => "Carregando o modelo...".to_owned(),
+        WorkerEvent::Separating { completed, total } => {
+            format!("Separando... {}%", completed * 100 / total)
+        }
+        WorkerEvent::Writing => "Gravando as faixas...".to_owned(),
+        WorkerEvent::Finished { .. } | WorkerEvent::Failed { .. } => return,
+    };
+    if interactive {
+        eprint!("\r\x1b[K{text}");
+        let _ = std::io::stderr().flush();
+    } else {
+        eprintln!("{text}");
+    }
+}
+
+fn existing(path: &Path, what: &str) -> Result<PathBuf> {
+    if !path.is_file() {
+        bail!("não encontrei {what} em {}", path.display());
+    }
+    Ok(std::path::absolute(path)?)
+}
+
+fn data_dir() -> Result<PathBuf> {
+    if let Some(path) = std::env::var_os("XDG_DATA_HOME").filter(|value| !value.is_empty()) {
+        return Ok(PathBuf::from(path).join("musie"));
+    }
+    let home = std::env::var_os("HOME").context("a variável HOME não está definida")?;
+    Ok(PathBuf::from(home).join(".local/share/musie"))
+}

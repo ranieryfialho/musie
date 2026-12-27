@@ -1,0 +1,16 @@
+[package]
+name = "musie-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap = { version = "4", features = ["derive", "env"] }
+ctrlc = "3"
+musie-app.workspace = true
+musie-domain.workspace = true
+
+[[bin]]
+name = "musie"
+path = "src/main.rs"

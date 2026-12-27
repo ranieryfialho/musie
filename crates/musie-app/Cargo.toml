@@ -1,0 +1,10 @@
+[package]
+name = "musie-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+musie-domain.workspace = true
+serde_json.workspace = true

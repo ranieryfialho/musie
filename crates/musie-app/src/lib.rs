@@ -5,5 +5,5 @@ mod library;
 mod separation;
 
 pub use export::{ExportOptions, export};
-pub use library::{Imported, Library, Tools};
+pub use library::{Imported, Library, Origin, Tools};
 pub use separation::{Outcome, separate};

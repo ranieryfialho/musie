@@ -4,8 +4,10 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use musie_app::{Imported, Library, Tools};
-use musie_domain::WorkerEvent;
+use anyhow::{Result, ensure};
+use musie_app::{Imported, Library, Origin, Tools};
+use musie_domain::{Model, WorkerEvent};
+use musie_import::{Downloaded, Toolbox};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
@@ -25,12 +27,41 @@ pub struct Job {
     stage: &'static str,
     /// De 0 a 1.
     progress: f64,
+    /// Estimativa, em segundos, enquanto separa.
+    remaining: Option<u64>,
     error: Option<String>,
+    model: Model,
     #[serde(skip)]
-    path: PathBuf,
+    input: Input,
     #[serde(skip)]
     cancelled: Arc<AtomicBool>,
 }
+
+#[derive(Clone, Debug)]
+pub enum Input {
+    File(PathBuf),
+    Video {
+        id: String,
+        title: String,
+        artist: Option<String>,
+    },
+}
+
+impl Input {
+    fn title(&self) -> String {
+        match self {
+            Self::File(path) => path
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
+            Self::Video { title, .. } => title.clone(),
+        }
+    }
+}
+
+/// Parte da barra de progresso reservada a cada download: do modelo e do link.
+const DOWNLOAD_SHARE: f64 = 0.15;
 
 #[derive(Default)]
 struct Board {
@@ -55,13 +86,13 @@ fn publish(app: &AppHandle, board: &Mutex<Board>) {
 }
 
 impl Jobs {
-    pub fn start(app: AppHandle, library: Arc<Library>, tools: Tools) -> Self {
+    pub fn start(app: AppHandle, library: Arc<Library>, tools: Tools, links: Arc<Toolbox>) -> Self {
         let board = Arc::new(Mutex::new(Board::default()));
         let (wake, signal) = mpsc::channel();
         let (thread_app, thread_board) = (app.clone(), Arc::clone(&board));
         std::thread::spawn(move || {
             while signal.recv().is_ok() {
-                while run_next(&thread_app, &thread_board, &library, &tools) {}
+                while run_next(&thread_app, &thread_board, &library, &tools, &links) {}
             }
         });
         Self { board, wake, app }
@@ -71,24 +102,22 @@ impl Jobs {
         lock(&self.board).jobs.clone()
     }
 
-    pub fn add(&self, paths: Vec<PathBuf>) {
+    pub fn add(&self, inputs: Vec<Input>, model: Model) {
         {
             let mut board = lock(&self.board);
-            for path in paths {
+            for input in inputs {
                 board.next_id += 1;
                 let id = board.next_id;
                 board.jobs.push(Job {
                     id,
-                    title: path
-                        .file_stem()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .into_owned(),
+                    title: input.title(),
                     status: Status::Queued,
                     stage: "Na fila",
                     progress: 0.0,
+                    remaining: None,
                     error: None,
-                    path,
+                    model,
+                    input,
                     cancelled: Arc::default(),
                 });
             }
@@ -115,14 +144,20 @@ impl Jobs {
             job.cancelled.store(true, Ordering::Relaxed);
             job.status == Status::Running
         });
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let deadline = Instant::now() + Duration::from_secs(4);
         while !lock(&self.board).jobs.is_empty() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(20));
         }
     }
 }
 
-fn run_next(app: &AppHandle, board: &Mutex<Board>, library: &Library, tools: &Tools) -> bool {
+fn run_next(
+    app: &AppHandle,
+    board: &Mutex<Board>,
+    library: &Library,
+    tools: &Tools,
+    links: &Toolbox,
+) -> bool {
     let next = {
         let mut board = lock(board);
         board
@@ -138,17 +173,7 @@ fn run_next(app: &AppHandle, board: &Mutex<Board>, library: &Library, tools: &To
     let Some(job) = next else { return false };
     publish(app, board);
 
-    let result = library.import(&job.path, tools, &job.cancelled, |event| {
-        let (stage, progress) = match event {
-            WorkerEvent::Decoding => ("Lendo a música", 0.0),
-            WorkerEvent::LoadingModel => ("Carregando o modelo", 0.02),
-            WorkerEvent::Separating { completed, total } => (
-                "Separando as faixas",
-                0.05 + 0.9 * *completed as f64 / (*total).max(1) as f64,
-            ),
-            WorkerEvent::Writing => ("Salvando", 0.96),
-            WorkerEvent::Finished { .. } | WorkerEvent::Failed { .. } => return,
-        };
+    let report = |stage, progress, remaining| {
         if let Some(current) = lock(board)
             .jobs
             .iter_mut()
@@ -156,16 +181,20 @@ fn run_next(app: &AppHandle, board: &Mutex<Board>, library: &Library, tools: &To
         {
             current.stage = stage;
             current.progress = progress;
+            current.remaining = remaining;
         }
         publish(app, board);
-    });
-
-    match result {
+    };
+    match import(&job, library, tools, links, &report) {
         Ok(imported) => {
             lock(board).jobs.retain(|current| current.id != job.id);
             if let Imported::Added(song) | Imported::AlreadyThere(song) = imported {
                 let _ = app.emit("imported", song);
             }
+        }
+        // O erro veio do próprio cancelamento.
+        Err(_) if job.cancelled.load(Ordering::Relaxed) => {
+            lock(board).jobs.retain(|current| current.id != job.id);
         }
         Err(error) => {
             if let Some(current) = lock(board)
@@ -175,10 +204,105 @@ fn run_next(app: &AppHandle, board: &Mutex<Board>, library: &Library, tools: &To
             {
                 current.status = Status::Failed;
                 current.stage = "Falhou";
+                current.remaining = None;
                 current.error = Some(format!("{error:#}"));
             }
         }
     }
     publish(app, board);
     true
+}
+
+type Report<'a> = &'a dyn Fn(&'static str, f64, Option<u64>);
+
+fn import(
+    job: &Job,
+    library: &Library,
+    tools: &Tools,
+    links: &Toolbox,
+    report: Report,
+) -> Result<Imported> {
+    let mut start = 0.0;
+    if !library.model_path(job.model).is_file() {
+        let mut progress = steps("Baixando o modelo, só na primeira vez", start, report);
+        library.install_model(job.model, |done| {
+            ensure!(!job.cancelled.load(Ordering::Relaxed), "cancelado");
+            progress(done);
+            Ok(())
+        })?;
+        start += DOWNLOAD_SHARE;
+    }
+
+    let (id, title, artist) = match &job.input {
+        Input::File(path) => {
+            let on_event = separation(start, report);
+            return library.import(path, None, job.model, tools, &job.cancelled, on_event);
+        }
+        Input::Video { id, title, artist } => (id, title, artist),
+    };
+    let source = format!("youtube:{id}");
+    if let Some(song) = library.song_from(&source)?
+        && Model::from_name(&song.model) >= Some(job.model)
+    {
+        return Ok(Imported::AlreadyThere(song));
+    }
+
+    let dir = tempfile::tempdir()?;
+    let progress = steps("Baixando do YouTube", start, report);
+    let downloaded = links.download(id, dir.path(), &job.cancelled, progress)?;
+    let Downloaded::File(path) = downloaded else {
+        return Ok(Imported::Cancelled);
+    };
+    let origin = Origin {
+        source,
+        title: title.clone(),
+        artist: artist.clone(),
+    };
+    let on_event = separation(start + DOWNLOAD_SHARE, report);
+    library.import(
+        &path,
+        Some(&origin),
+        job.model,
+        tools,
+        &job.cancelled,
+        on_event,
+    )
+}
+
+/// Andamento de um download, avisado a cada 1%: mais que isso a tela não mostra.
+fn steps(stage: &'static str, start: f64, report: Report) -> impl FnMut(f64) {
+    report(stage, start, None);
+    let mut shown = 0.0;
+    move |progress| {
+        if progress - shown >= 0.01 {
+            shown = progress;
+            report(stage, start + progress * DOWNLOAD_SHARE, None);
+        }
+    }
+}
+
+/// Converte o andamento da separação para o que resta da barra a partir de `start`.
+fn separation(start: f64, report: Report) -> impl FnMut(&WorkerEvent) {
+    let mut began = Instant::now();
+    move |event| {
+        let mut remaining = None;
+        let (stage, progress) = match event {
+            WorkerEvent::Decoding => ("Lendo a música", 0.0),
+            WorkerEvent::LoadingModel => ("Carregando o modelo", 0.02),
+            WorkerEvent::Separating { completed, total } => {
+                if *completed == 0 {
+                    began = Instant::now();
+                } else {
+                    let left = total.saturating_sub(*completed) as f64;
+                    let seconds = began.elapsed().as_secs_f64() / *completed as f64 * left;
+                    remaining = Some(seconds as u64);
+                }
+                let share = *completed as f64 / (*total).max(1) as f64;
+                ("Separando as faixas", 0.05 + 0.9 * share)
+            }
+            WorkerEvent::Writing => ("Salvando", 0.96),
+            WorkerEvent::Finished { .. } | WorkerEvent::Failed { .. } => return,
+        };
+        report(stage, start + progress * (1.0 - start), remaining);
+    }
 }

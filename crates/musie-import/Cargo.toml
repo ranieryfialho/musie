@@ -1,0 +1,19 @@
+[package]
+name = "musie-import"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+musie-net.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+url = "2"
+zip.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+musie-audio.workspace = true

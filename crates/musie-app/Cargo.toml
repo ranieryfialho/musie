@@ -12,6 +12,7 @@ mp3lame-encoder = "0.3"
 musie-audio.workspace = true
 musie-domain.workspace = true
 musie-engine.workspace = true
+musie-model.workspace = true
 musie-store.workspace = true
 serde.workspace = true
 serde_json.workspace = true

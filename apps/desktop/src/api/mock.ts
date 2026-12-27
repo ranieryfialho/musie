@@ -7,7 +7,7 @@ export function createMock(): Api {
     title,
     artist,
     duration,
-    model: "htdemucs",
+    model: id === "2" ? "scnet-xl" : "htdemucs",
   });
   let songs = [
     song("1", "Canção de exemplo", "Artista fictício", 214),
@@ -38,8 +38,10 @@ export function createMock(): Api {
     base = to;
     since = performance.now();
   };
+  let toolsReady = false;
+  const pause = (milliseconds: number) => new Promise((done) => setTimeout(done, milliseconds));
   const demoJobs: Job[] = [
-    { id: 1, title: "Música nova", status: "running", stage: "Separando as faixas", progress: 0.42, error: null },
+    { id: 1, title: "Música nova", status: "running", stage: "Separando as faixas", progress: 0.42, remaining: 380, model: "scnet-xl", error: null },
   ];
 
   return {
@@ -92,16 +94,50 @@ export function createMock(): Api {
     },
     jobs: async () => demoJobs,
     importSongs: async () => {},
+    linkToolsReady: async () => toolsReady,
+    installLinkTools: async () => {
+      await pause(600);
+      toolsReady = true;
+    },
+    resolveLink: async (link) => {
+      await pause(400);
+      if (!/youtu|spotify/.test(link)) throw "cole um link do YouTube ou do Spotify";
+      const video = (id: string, title: string, channel: string, seconds: number) => ({
+        id,
+        title,
+        channel,
+        duration: seconds,
+      });
+      const searched = link.includes("spotify");
+      const videos = [
+        video("aaaaaaaaaaa", "Artista fictício - Canção de exemplo (Clipe oficial)", "Artista fictício", 214),
+        video("bbbbbbbbbbb", "Canção de exemplo (letra) com um título muito comprido que não cabe", "Letras", 215),
+        video("ccccccccccc", "Canção de exemplo (Ao vivo)", "Artista fictício", 262),
+      ];
+      return {
+        song: { title: "Canção de exemplo", artist: "Artista fictício", duration: searched ? 213 : null },
+        videos: searched ? videos : videos.slice(0, 1),
+        searched,
+      };
+    },
+    importVideo: async () => {},
+    improveSong: async () => true,
     cancelJob: async () => {},
     modelReady: async () => !location.search.includes("sem-modelo"),
-    installModel: async () => {},
+    installModel: async () => {
+      await pause(3000);
+    },
     exportSong: async () => {},
     pickSongs: async () => [],
-    pickModel: async () => null,
     pickTarget: async (name) => name,
     onJobs: () => () => {},
     onImported: () => () => {},
     onExportProgress: () => () => {},
+    onModelProgress: (listener) => {
+      const timer = setTimeout(() => listener(42), 100);
+      return () => clearTimeout(timer);
+    },
+    onLinkToolsProgress: () => () => {},
     onDrop: () => () => {},
   };
 }

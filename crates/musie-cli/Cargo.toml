@@ -10,6 +10,7 @@ clap = { version = "4", features = ["derive", "env"] }
 ctrlc = "3"
 musie-app.workspace = true
 musie-domain.workspace = true
+musie-model.workspace = true
 
 [[bin]]
 name = "musie"

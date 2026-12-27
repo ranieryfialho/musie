@@ -1,0 +1,15 @@
+[package]
+name = "musie-model"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+half = "2"
+musie-domain.workspace = true
+musie-net.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+zip.workspace = true

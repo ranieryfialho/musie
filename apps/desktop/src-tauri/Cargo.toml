@@ -15,8 +15,10 @@ tauri-build = { version = "2", features = [] }
 anyhow.workspace = true
 musie-app.workspace = true
 musie-domain.workspace = true
+musie-import.workspace = true
 musie-engine.workspace = true
 musie-store.workspace = true
 serde.workspace = true
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
+tempfile = "3.27.0"

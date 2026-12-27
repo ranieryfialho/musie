@@ -37,7 +37,12 @@ fn run() -> Result<(Vec<StemFile>, u64)> {
     emit(&WorkerEvent::Decoding);
     let mix = musie_audio::load(&request.input, SAMPLE_RATE)?;
     emit(&WorkerEvent::LoadingModel);
-    let mut separator = Separator::load(&request.runtime, &request.model, request.threads)?;
+    let mut separator = Separator::load(
+        &request.runtime,
+        request.model,
+        &request.model_path,
+        request.threads,
+    )?;
     let separated = separator.separate(&mix.channels, |completed, total| {
         emit(&WorkerEvent::Separating { completed, total });
     })?;

@@ -1,0 +1,282 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, SystemTime};
+
+use anyhow::{Context, Result, bail, ensure};
+
+use crate::link::valid_video_id;
+use crate::process::{self, Finished};
+use musie_net as web;
+
+const YT_DLP: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download";
+const DENO: &str = "https://github.com/denoland/deno/releases/latest/download";
+/// Tamanho aproximado do que é baixado, só para o progresso.
+const TOTAL_BYTES: f64 = 84_500_000.0;
+const UPDATE_EVERY: Duration = Duration::from_hours(24 * 3);
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+const ASSETS: Option<(&str, &str)> = Some(("yt-dlp_linux", "deno-x86_64-unknown-linux-gnu.zip"));
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+const ASSETS: Option<(&str, &str)> =
+    Some(("yt-dlp_linux_aarch64", "deno-aarch64-unknown-linux-gnu.zip"));
+#[cfg(not(target_os = "linux"))]
+const ASSETS: Option<(&str, &str)> = None;
+
+pub enum Downloaded {
+    File(PathBuf),
+    Cancelled,
+}
+
+/// yt-dlp e Deno (que o yt-dlp usa para ler as páginas do YouTube), guardados na
+/// pasta de dados e atualizados à parte do aplicativo.
+pub struct Toolbox {
+    dir: PathBuf,
+    /// Só uma instalação ou atualização mexe nos programas por vez.
+    changing: Mutex<()>,
+}
+
+impl Toolbox {
+    pub fn new(dir: PathBuf) -> Self {
+        Self {
+            dir,
+            changing: Mutex::new(()),
+        }
+    }
+
+    fn changing(&self) -> MutexGuard<'_, ()> {
+        self.changing.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn yt_dlp(&self) -> PathBuf {
+        self.dir.join("yt-dlp")
+    }
+
+    fn deno(&self) -> PathBuf {
+        self.dir.join("deno")
+    }
+
+    /// A data deste arquivo registra a última verificação de atualização.
+    fn checked(&self) -> PathBuf {
+        self.dir.join("verificado")
+    }
+
+    pub fn ready(&self) -> bool {
+        self.yt_dlp().is_file() && self.deno().is_file()
+    }
+
+    /// Baixa o que faltar das páginas oficiais. `progress` vai de 0 a 1.
+    pub fn install(&self, mut progress: impl FnMut(f64)) -> Result<()> {
+        let (yt_dlp, deno) =
+            ASSETS.context("importar por link ainda não funciona neste sistema")?;
+        let _changing = self.changing();
+        fs::create_dir_all(&self.dir)?;
+        let mut done = 0u64;
+        let mut advance = |count: u64| {
+            done += count;
+            progress((done as f64 / TOTAL_BYTES).min(1.0));
+            Ok(())
+        };
+        if !self.yt_dlp().is_file() {
+            let sums =
+                web::text(&format!("{YT_DLP}/SHA2-256SUMS")).context("sem acesso ao yt-dlp")?;
+            let hash =
+                web::checksum(&sums, yt_dlp).context("lista de verificação do yt-dlp inválida")?;
+            let partial = self.dir.join("yt-dlp.parcial");
+            web::download(&format!("{YT_DLP}/{yt_dlp}"), &hash, &partial, &mut advance)?;
+            publish(&partial, &self.yt_dlp())?;
+            fs::write(self.checked(), "")?;
+        }
+        if !self.deno().is_file() {
+            let sums =
+                web::text(&format!("{DENO}/{deno}.sha256sum")).context("sem acesso ao Deno")?;
+            let hash =
+                web::checksum(&sums, deno).context("lista de verificação do Deno inválida")?;
+            let archive = self.dir.join("deno.zip");
+            web::download(&format!("{DENO}/{deno}"), &hash, &archive, &mut advance)?;
+            let partial = self.dir.join("deno.parcial");
+            let mut zip = zip::ZipArchive::new(fs::File::open(&archive)?)?;
+            std::io::copy(&mut zip.by_name("deno")?, &mut fs::File::create(&partial)?)?;
+            publish(&partial, &self.deno())?;
+            fs::remove_file(&archive)?;
+        }
+        progress(1.0);
+        Ok(())
+    }
+
+    fn command(&self) -> Command {
+        let mut command = Command::new(self.yt_dlp());
+        // As bibliotecas embutidas no AppImage não servem para outros programas.
+        for name in ["LD_LIBRARY_PATH", "LD_PRELOAD", "PYTHONHOME", "PYTHONPATH"] {
+            command.env_remove(name);
+        }
+        command.args([
+            "--ignore-config",
+            "--no-playlist",
+            "--no-cache-dir",
+            "--color",
+            "never",
+        ]);
+        command
+            .arg("--js-runtimes")
+            .arg(format!("deno:{}", self.deno().display()));
+        command
+    }
+
+    fn update(&self, cancelled: &AtomicBool) {
+        let _changing = self.changing();
+        // Sem rede ou sem versão nova, segue com a atual.
+        let _ = process::run(self.command().arg("--update"), cancelled, |_| {});
+        let _ = fs::write(self.checked(), "");
+    }
+
+    fn update_if_old(&self, cancelled: &AtomicBool) {
+        let checked = fs::metadata(self.checked()).and_then(|data| data.modified());
+        let recent = checked.is_ok_and(|at| {
+            SystemTime::now().duration_since(at).unwrap_or_default() < UPDATE_EVERY
+        });
+        if !recent {
+            self.update(cancelled);
+        }
+    }
+
+    /// Resultado da busca do YouTube, em JSON.
+    pub(crate) fn search(&self, query: &str, count: usize) -> Result<String> {
+        ensure!(
+            self.ready(),
+            "os componentes para links ainda não foram instalados"
+        );
+        let never = AtomicBool::new(false);
+        self.update_if_old(&never);
+        let mut output = String::new();
+        let mut command = self.command();
+        command.args(["--flat-playlist", "--dump-single-json", "--"]);
+        command.arg(format!("ytsearch{count}:{query}"));
+        let finished = process::run(&mut command, &never, |line| output.push_str(&line))?;
+        match finished {
+            Some(Finished { success: true, .. }) => Ok(output),
+            Some(Finished { stderr, .. }) => bail!(explain(&stderr)),
+            None => bail!("busca cancelada"),
+        }
+    }
+
+    /// Baixa só o áudio. Se falhar, atualiza o yt-dlp e tenta mais uma vez.
+    pub fn download(
+        &self,
+        video: &str,
+        dir: &Path,
+        cancelled: &AtomicBool,
+        mut progress: impl FnMut(f64),
+    ) -> Result<Downloaded> {
+        ensure!(
+            self.ready(),
+            "os componentes para links ainda não foram instalados"
+        );
+        ensure!(valid_video_id(video), "vídeo inválido");
+        self.update_if_old(cancelled);
+        let mut updated = false;
+        loop {
+            let target = dir.join("audio.m4a");
+            let mut command = self.command();
+            command
+                .args(["--format", "bestaudio[ext=m4a][audio_channels<=2]/bestaudio[ext=m4a]"])
+                .args(["--match-filters", "!is_live", "--fixup", "never", "--force-overwrites"])
+                .args(["--newline", "--progress", "--quiet", "--progress-template"])
+                .arg("download:%(progress.downloaded_bytes)s %(progress.total_bytes,progress.total_bytes_estimate)s")
+                .arg("--output")
+                .arg(&target)
+                .arg("--")
+                .arg(format!("https://www.youtube.com/watch?v={video}"));
+            let finished = process::run(&mut command, cancelled, |line| {
+                if let Some(value) = parse_progress(&line) {
+                    progress(value);
+                }
+            })?;
+            match finished {
+                None => return Ok(Downloaded::Cancelled),
+                Some(Finished { success: true, .. }) => {
+                    ensure!(target.is_file(), "esse vídeo é uma transmissão ao vivo");
+                    return Ok(Downloaded::File(target));
+                }
+                Some(Finished { stderr, .. }) => {
+                    let reason = explain(&stderr);
+                    if updated || is_final(&stderr) {
+                        bail!(reason);
+                    }
+                    self.update(cancelled);
+                    updated = true;
+                }
+            }
+        }
+    }
+}
+
+fn publish(partial: &Path, target: &Path) -> Result<()> {
+    #[cfg(unix)]
+    fs::set_permissions(partial, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+    Ok(fs::rename(partial, target)?)
+}
+
+fn parse_progress(line: &str) -> Option<f64> {
+    let (done, total) = line.trim().split_once(' ')?;
+    let (done, total): (f64, f64) = (done.parse().ok()?, total.parse().ok()?);
+    (total > 0.0).then(|| (done / total).clamp(0.0, 1.0))
+}
+
+/// Falhas do próprio vídeo, que uma atualização não resolve.
+const FINAL: [(&str, &str); 5] = [
+    ("Private video", "esse vídeo é privado"),
+    (
+        "confirm your age",
+        "o YouTube exige login para confirmar a idade nesse vídeo",
+    ),
+    ("members-only", "esse vídeo é só para membros do canal"),
+    ("Video unavailable", "esse vídeo não está disponível"),
+    (
+        "not available in your country",
+        "esse vídeo não está disponível no seu país",
+    ),
+];
+
+fn is_final(stderr: &str) -> bool {
+    FINAL.iter().any(|(pattern, _)| stderr.contains(pattern))
+}
+
+fn explain(stderr: &str) -> String {
+    if let Some((_, message)) = FINAL.iter().find(|(pattern, _)| stderr.contains(pattern)) {
+        return (*message).to_owned();
+    }
+    if stderr.contains("not a bot") {
+        return "o YouTube bloqueou o acesso desta rede por enquanto; tente mais tarde".to_owned();
+    }
+    let error = stderr.lines().rev().find(|line| line.starts_with("ERROR:"));
+    let detail = error
+        .unwrap_or("motivo desconhecido")
+        .trim_start_matches("ERROR:")
+        .trim();
+    format!("o YouTube não entregou o áudio: {detail}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn progress_ignores_unknown_values() {
+        assert_eq!(parse_progress("50 200"), Some(0.25));
+        assert_eq!(parse_progress("50 NA"), None);
+        assert_eq!(parse_progress("[download] algo"), None);
+    }
+
+    #[test]
+    fn errors_are_explained() {
+        let private = "ERROR: [youtube] abc: Private video. Sign in";
+        assert!(is_final(private));
+        assert_eq!(explain(private), "esse vídeo é privado");
+        let other = "WARNING: x\nERROR: [youtube] abc: Requested format is not available\n";
+        assert!(!is_final(other));
+        assert!(explain(other).ends_with("Requested format is not available"));
+    }
+}

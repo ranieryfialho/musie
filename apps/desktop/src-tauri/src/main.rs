@@ -6,10 +6,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Context;
-use jobs::{Job, Jobs};
+use jobs::{Input, Job, Jobs};
 use musie_app::{ExportOptions, Library, Tools};
-use musie_domain::Mix;
+use musie_domain::{Mix, Model};
 use musie_engine::{Player, PlayerState};
+use musie_import::{Link, Resolution, Toolbox, resolve};
 use musie_store::Song;
 use serde::Serialize;
 use tauri::ipc::Response;
@@ -19,6 +20,7 @@ struct App {
     library: Arc<Library>,
     player: Player,
     jobs: Jobs,
+    links: Arc<Toolbox>,
 }
 
 /// Erro em texto, pronto para ser mostrado na interface.
@@ -102,8 +104,59 @@ fn jobs(app: State<'_, App>) -> Vec<Job> {
 }
 
 #[tauri::command]
-fn import_songs(app: State<'_, App>, paths: Vec<PathBuf>) {
-    app.jobs.add(paths);
+fn import_songs(app: State<'_, App>, paths: Vec<PathBuf>, model: Model) {
+    app.jobs
+        .add(paths.into_iter().map(Input::File).collect(), model);
+}
+
+#[tauri::command(async)]
+fn link_tools_ready(app: State<'_, App>) -> bool {
+    app.links.ready()
+}
+
+#[tauri::command(async)]
+fn install_link_tools(handle: AppHandle, app: State<'_, App>) -> Answer<()> {
+    app.links
+        .install(percent(&handle, "link-tools-progress"))
+        .map_err(text)
+}
+
+#[tauri::command(async)]
+fn resolve_link(app: State<'_, App>, link: String) -> Answer<Resolution> {
+    Link::parse(&link)
+        .and_then(|link| resolve(&link, &app.links))
+        .map_err(text)
+}
+
+#[tauri::command]
+fn import_video(
+    app: State<'_, App>,
+    id: String,
+    title: String,
+    artist: Option<String>,
+    model: Model,
+) {
+    app.jobs
+        .add(vec![Input::Video { id, title, artist }], model);
+}
+
+/// Refaz as faixas com o melhor modelo. Devolve `false` se o áudio original não está
+/// mais disponível e o usuário precisa indicar o arquivo.
+#[tauri::command(async)]
+fn improve_song(app: State<'_, App>, id: String) -> Answer<bool> {
+    let song = app.library.song(&id).map_err(text)?;
+    let source = app.library.source(&id).map_err(text)?.unwrap_or_default();
+    let input = match source.split_once(':') {
+        Some(("youtube", video)) if app.links.ready() => Input::Video {
+            id: video.to_owned(),
+            title: song.title,
+            artist: song.artist,
+        },
+        Some(("file", path)) if Path::new(path).is_file() => Input::File(path.into()),
+        _ => return Ok(false),
+    };
+    app.jobs.add(vec![input], Model::ScnetXl);
+    Ok(true)
 }
 
 #[tauri::command]
@@ -113,12 +166,30 @@ fn cancel_job(app: State<'_, App>, id: u64) {
 
 #[tauri::command(async)]
 fn model_ready(app: State<'_, App>) -> bool {
-    app.library.model_path().is_file()
+    app.library.model_path(Model::Htdemucs).is_file()
 }
 
 #[tauri::command(async)]
-fn install_model(app: State<'_, App>, path: PathBuf) -> Answer<()> {
-    app.library.install_model(&path).map_err(text)
+fn install_model(handle: AppHandle, app: State<'_, App>) -> Answer<()> {
+    let mut progress = percent(&handle, "model-progress");
+    app.library
+        .install_model(Model::Htdemucs, |done| {
+            progress(done);
+            Ok(())
+        })
+        .map_err(text)
+}
+
+/// Avisa a tela a cada 1% de avanço.
+fn percent<'a>(handle: &'a AppHandle, event: &'a str) -> impl FnMut(f64) + 'a {
+    let mut shown = -1;
+    move |progress| {
+        let percent = (progress * 100.0) as i32;
+        if percent != shown {
+            shown = percent;
+            let _ = handle.emit(event, percent);
+        }
+    }
 }
 
 #[tauri::command(async)]
@@ -130,19 +201,12 @@ fn export_song(
     options: ExportOptions,
     target: PathBuf,
 ) -> Answer<()> {
-    let mut shown = -1;
     musie_app::export(
         &app.library.stems(&id),
         &mix,
         &options,
         &target,
-        |progress| {
-            let percent = (progress * 100.0) as i32;
-            if percent != shown {
-                shown = percent;
-                let _ = handle.emit("export-progress", percent);
-            }
-        },
+        percent(&handle, "export-progress"),
     )
     .map_err(text)
 }
@@ -158,11 +222,13 @@ fn setup(app: &AppHandle) -> anyhow::Result<App> {
             .join(format!("musie-worker{}", std::env::consts::EXE_SUFFIX)),
         runtime: runtime_path(app, &root),
     };
-    let jobs = Jobs::start(app.clone(), Arc::clone(&library), tools);
+    let links = Arc::new(Toolbox::new(library.link_tools_dir()));
+    let jobs = Jobs::start(app.clone(), Arc::clone(&library), tools, Arc::clone(&links));
     Ok(App {
         library,
         player: Player::spawn(),
         jobs,
+        links,
     })
 }
 
@@ -200,6 +266,11 @@ fn main() {
             save_mix,
             jobs,
             import_songs,
+            link_tools_ready,
+            install_link_tools,
+            resolve_link,
+            import_video,
+            improve_song,
             cancel_job,
             model_ready,
             install_model,

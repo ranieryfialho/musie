@@ -30,6 +30,31 @@ impl Stem {
     }
 }
 
+/// Modelo de separação, do mais rápido ao de maior qualidade.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum Model {
+    #[serde(rename = "htdemucs")]
+    Htdemucs,
+    #[serde(rename = "scnet-xl")]
+    ScnetXl,
+}
+
+impl Model {
+    pub const ALL: [Self; 2] = [Self::Htdemucs, Self::ScnetXl];
+
+    /// Nome usado em arquivos e na biblioteca.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Htdemucs => "htdemucs",
+            Self::ScnetXl => "scnet-xl",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|model| model.name() == name)
+    }
+}
+
 /// Como o worker grava as faixas.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -45,7 +70,8 @@ pub enum StemFormat {
 pub struct SeparationRequest {
     pub input: PathBuf,
     pub output_dir: PathBuf,
-    pub model: PathBuf,
+    pub model: Model,
+    pub model_path: PathBuf,
     pub runtime: PathBuf,
     pub threads: usize,
     pub format: StemFormat,

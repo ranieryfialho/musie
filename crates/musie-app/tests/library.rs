@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use musie_app::{ExportOptions, Imported, Library, Tools, export};
-use musie_domain::{Mix, Stem};
+use musie_domain::{Mix, Model, Stem};
 
 #[test]
 #[ignore = "usa o modelo real"]
@@ -16,19 +16,28 @@ fn imports_once_and_exports() {
     let root = std::env::temp_dir().join(format!("musie-library-{}", std::process::id()));
     let library = Library::open(&root).unwrap();
     std::fs::create_dir_all(root.join("models")).unwrap();
-    std::fs::copy(data.join("models/htdemucs.onnx"), library.model_path()).unwrap();
+    std::fs::copy(
+        data.join("models/htdemucs.onnx"),
+        library.model_path(Model::Htdemucs),
+    )
+    .unwrap();
     let tools = Tools {
         worker: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/release/musie-worker"),
         runtime: data.join("lib/libonnxruntime.so"),
     };
 
     let already = AtomicBool::new(true);
-    let result = library.import(&song, &tools, &already, |_| {}).unwrap();
+    let result = library
+        .import(&song, None, Model::Htdemucs, &tools, &already, |_| {})
+        .unwrap();
     assert!(matches!(result, Imported::Cancelled));
     assert_eq!(std::fs::read_dir(root.join("songs")).unwrap().count(), 0);
 
     let running = AtomicBool::new(false);
-    let Imported::Added(added) = library.import(&song, &tools, &running, |_| {}).unwrap() else {
+    let Imported::Added(added) = library
+        .import(&song, None, Model::Htdemucs, &tools, &running, |_| {})
+        .unwrap()
+    else {
         panic!("deveria ser nova");
     };
     println!("{added:?}");
@@ -39,7 +48,9 @@ fn imports_once_and_exports() {
             .unwrap_or(&added.title),
         &added.title
     );
-    let again = library.import(&song, &tools, &running, |_| {}).unwrap();
+    let again = library
+        .import(&song, None, Model::Htdemucs, &tools, &running, |_| {})
+        .unwrap();
     assert!(matches!(again, Imported::AlreadyThere(song) if song == added));
     let peaks = library.peaks(&added.id).unwrap();
     assert!((peaks.len() as f64 / 4.0 / 50.0 - added.duration).abs() < 0.05);

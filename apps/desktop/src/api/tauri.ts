@@ -26,14 +26,18 @@ export const tauriApi: Api = {
   saveMix: (id, mix) => invoke("save_mix", { id, mix }),
   playerState: () => invoke("player_state"),
   jobs: () => invoke("jobs"),
-  importSongs: (paths) => invoke("import_songs", { paths }),
+  importSongs: (paths, model) => invoke("import_songs", { paths, model }),
+  linkToolsReady: () => invoke("link_tools_ready"),
+  installLinkTools: () => invoke("install_link_tools"),
+  resolveLink: (link) => invoke("resolve_link", { link }),
+  importVideo: (id, title, artist, model) => invoke("import_video", { id, title, artist, model }),
+  improveSong: (id) => invoke("improve_song", { id }),
   cancelJob: (id) => invoke("cancel_job", { id }),
   modelReady: () => invoke("model_ready"),
-  installModel: (path) => invoke("install_model", { path }),
+  installModel: () => invoke("install_model"),
   exportSong: (id, mix, options, target) => invoke("export_song", { id, mix, options, target }),
   pickSongs: async () =>
     (await open({ multiple: true, filters: [{ name: "Áudio", extensions: AUDIO }] })) ?? [],
-  pickModel: () => open({ filters: [{ name: "Modelo", extensions: ["onnx"] }] }),
   pickTarget: (name) =>
     save({
       defaultPath: name,
@@ -45,6 +49,8 @@ export const tauriApi: Api = {
   onJobs: (listener) => on("jobs", listener),
   onImported: (listener) => on("imported", listener),
   onExportProgress: (listener) => on("export-progress", listener),
+  onModelProgress: (listener) => on("model-progress", listener),
+  onLinkToolsProgress: (listener) => on("link-tools-progress", listener),
   onDrop: (listener) =>
     until(
       getCurrentWebview().onDragDropEvent(({ payload }) => {

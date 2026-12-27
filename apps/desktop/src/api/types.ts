@@ -22,12 +22,15 @@ export interface Mix {
   region: Region | null;
 }
 
+/** Do mais rápido ao de maior qualidade. */
+export type Model = "htdemucs" | "scnet-xl";
+
 export interface Song {
   id: string;
   title: string;
   artist: string | null;
   duration: number;
-  model: string;
+  model: Model;
 }
 
 export interface PlayerState {
@@ -44,12 +47,28 @@ export interface Job {
   status: "queued" | "running" | "failed";
   stage: string;
   progress: number;
+  /** Segundos que faltam, quando já dá para estimar. */
+  remaining: number | null;
+  model: Model;
   error: string | null;
 }
 
 export interface ExportOptions {
   stem: Stem | null;
   apply_changes: boolean;
+}
+
+export interface Video {
+  id: string;
+  title: string;
+  channel: string | null;
+  duration: number | null;
+}
+
+export interface Resolution {
+  song: { title: string; artist: string | null; duration: number | null };
+  videos: Video[];
+  searched: boolean;
 }
 
 type Unsubscribe = () => void;
@@ -67,16 +86,23 @@ export interface Api {
   saveMix(id: string, mix: Mix): Promise<void>;
   playerState(): Promise<PlayerState>;
   jobs(): Promise<Job[]>;
-  importSongs(paths: string[]): Promise<void>;
+  importSongs(paths: string[], model: Model): Promise<void>;
+  linkToolsReady(): Promise<boolean>;
+  installLinkTools(): Promise<void>;
+  resolveLink(link: string): Promise<Resolution>;
+  importVideo(id: string, title: string, artist: string | null, model: Model): Promise<void>;
+  /** `false` quando é preciso indicar o arquivo original de novo. */
+  improveSong(id: string): Promise<boolean>;
   cancelJob(id: number): Promise<void>;
   modelReady(): Promise<boolean>;
-  installModel(path: string): Promise<void>;
+  installModel(): Promise<void>;
   exportSong(id: string, mix: Mix, options: ExportOptions, target: string): Promise<void>;
   pickSongs(): Promise<string[]>;
-  pickModel(): Promise<string | null>;
   pickTarget(name: string): Promise<string | null>;
   onJobs(listener: (jobs: Job[]) => void): Unsubscribe;
   onImported(listener: (song: Song) => void): Unsubscribe;
   onExportProgress(listener: (percent: number) => void): Unsubscribe;
+  onModelProgress(listener: (percent: number) => void): Unsubscribe;
+  onLinkToolsProgress(listener: (percent: number) => void): Unsubscribe;
   onDrop(listener: (event: { over: boolean; paths?: string[] }) => void): Unsubscribe;
 }

@@ -1,28 +1,26 @@
 import {
   ArrowLeft,
   Download,
-  Drum,
-  Guitar,
-  type LucideIcon,
-  Mic,
-  Minus,
+  FastForward,
+  Gauge,
+  KeyboardMusic,
+  MessageSquareQuote,
+  Music,
   Music2,
   Pause,
   Play,
-  Plus,
   Repeat,
-  RotateCcw,
-  SkipBack,
-  Undo2,
+  Rewind,
   Volume2,
 } from "lucide-react";
 import { type CSSProperties, type PointerEvent, useCallback, useEffect, useRef, useState } from "react";
 import { type Mix, type Region, type Song, type Stem, STEMS, type Track, api } from "./api";
+import { Menu, PanKnob, Slider, StepPanel } from "./controls";
 import { ExportDialog } from "./ExportDialog";
 import { STEM_NAMES, clamp, signed, speedLabel, time } from "./format";
 import { Waveform } from "./Waveform";
 
-const ICONS: Record<Stem, LucideIcon> = { vocals: Mic, drums: Drum, bass: Guitar, other: Music2 };
+const SKIP = 5;
 const MIN_REGION = 0.5;
 
 interface Props {
@@ -97,10 +95,15 @@ export function Player({ id, onBack, onError }: Props) {
 
   const timeline = useRef<HTMLDivElement>(null);
   const clock = useRef<HTMLSpanElement>(null);
+  const progress = useRef<HTMLInputElement>(null);
   const position = useRef(0);
   const show = useCallback((seconds: number, duration: number) => {
     position.current = seconds;
     timeline.current?.style.setProperty("--played", String(duration ? seconds / duration : 0));
+    if (progress.current) {
+      progress.current.value = String(seconds);
+      progress.current.style.setProperty("--fill", `${duration ? (seconds / duration) * 100 : 0}%`);
+    }
     const text = time(seconds);
     if (clock.current && clock.current.textContent !== text) clock.current.textContent = text;
   }, []);
@@ -149,17 +152,17 @@ export function Player({ id, onBack, onError }: Props) {
 
   useEffect(() => {
     const keys = (event: KeyboardEvent) => {
-      if (exporting || event.ctrlKey || event.metaKey || event.altKey) return;
-      const slider = event.target instanceof HTMLInputElement;
+      if (document.querySelector("dialog[open]") || event.ctrlKey || event.metaKey || event.altKey) return;
+      const slider = event.target instanceof Element && event.target.matches("input, [role=slider]");
       if (event.code === "Space") toggle();
-      else if (event.code === "ArrowLeft" && !slider) seek(position.current - 5);
-      else if (event.code === "ArrowRight" && !slider) seek(position.current + 5);
+      else if (event.code === "ArrowLeft" && !slider) seek(position.current - SKIP);
+      else if (event.code === "ArrowRight" && !slider) seek(position.current + SKIP);
       else return;
       event.preventDefault();
     };
     window.addEventListener("keydown", keys);
     return () => window.removeEventListener("keydown", keys);
-  }, [toggle, seek, exporting]);
+  }, [toggle, seek]);
 
   if (!song || !mix || !peaks) return <main className="player loading">Abrindo a música…</main>;
 
@@ -182,58 +185,101 @@ export function Player({ id, onBack, onError }: Props) {
   const anySolo = mix.tracks.some((track) => track.solo);
   const slice = peaks.length / STEMS.length;
 
+  const mixerChanged = mix.tracks.some(
+    (track) => track.gain !== 1 || track.pan !== 0 || track.muted || track.solo,
+  );
+  const resetMixer = () =>
+    change((current) => ({
+      ...current,
+      tracks: current.tracks.map((track) => ({ ...track, gain: 1, pan: 0, muted: false, solo: false })),
+    }));
+
   return (
     <main className="player">
       <header className="player-header">
         <button type="button" className="icon-button" title="Voltar para a biblioteca" onClick={onBack}>
           <ArrowLeft size={20} />
         </button>
-        <div className="player-title">
-          <h1>{song.title}</h1>
-          <p>{song.artist ?? "Artista desconhecido"}</p>
-        </div>
-        <button type="button" className="secondary" onClick={() => setExporting("mix")}>
-          <Download size={16} aria-hidden /> Exportar
+        <span className="cover">
+          <Music size={18} aria-hidden />
+        </span>
+        <h1>{song.artist ? `${song.title} - ${song.artist}` : song.title}</h1>
+        <Menu title="Baixar uma faixa" label={`${mix.tracks.length} faixas`}>
+          <h2>Baixar uma faixa</h2>
+          <ul className="download-list">
+            {mix.tracks.map(({ stem }) => (
+              <li key={stem}>
+                <button
+                  type="button"
+                  title={`Baixar ${STEM_NAMES[stem].toLowerCase()}`}
+                  onClick={() => setExporting(stem)}
+                >
+                  {STEM_NAMES[stem]} <Download size={16} aria-hidden />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </Menu>
+        <Menu
+          title="Velocidade"
+          changed={mix.speed !== 1}
+          label={
+            <>
+              <Gauge size={18} aria-hidden /> {speedLabel(mix.speed)}
+            </>
+          }
+        >
+          <StepPanel
+            title="Velocidade"
+            hint="O tom não muda"
+            name="velocidade"
+            value={speedLabel(mix.speed)}
+            changed={mix.speed !== 1}
+            onLess={() => setSpeed(mix.speed - 0.05)}
+            onMore={() => setSpeed(mix.speed + 0.05)}
+            onReset={() => setSpeed(1)}
+          />
+        </Menu>
+        <Menu
+          title="Tom"
+          changed={mix.semitones !== 0}
+          label={
+            <>
+              <Music2 size={17} aria-hidden /> {signed(mix.semitones)}
+            </>
+          }
+        >
+          <StepPanel
+            title="Tom da música"
+            hint="Em semitons, sem mudar a bateria"
+            name="tom"
+            value={signed(mix.semitones)}
+            changed={mix.semitones !== 0}
+            onLess={() => setTone(mix.semitones - 1)}
+            onMore={() => setTone(mix.semitones + 1)}
+            onReset={() => setTone(0)}
+          />
+        </Menu>
+        <button type="button" className="outlined" onClick={() => setExporting("mix")}>
+          <Download size={17} aria-hidden /> Exportar
         </button>
       </header>
 
       <div className="tracks" ref={timeline}>
-        <div className="corner">
-          <button
-            type="button"
-            className="text-button"
-            onClick={() =>
-              change((current) => ({
-                ...current,
-                tracks: current.tracks.map((track) => ({
-                  ...track,
-                  gain: 1,
-                  pan: 0,
-                  muted: false,
-                  solo: false,
-                })),
-              }))
-            }
-          >
-            <Undo2 size={14} aria-hidden /> Restaurar mixer
-          </button>
-        </div>
         <Ruler duration={duration} region={mix.region} onRegion={setRegion} onSeek={seek} />
         {mix.tracks.map((track, order) => {
-          const Icon = ICONS[track.stem];
+          const name = STEM_NAMES[track.stem];
           const index = STEMS.indexOf(track.stem);
           const silent = track.muted || (anySolo && !track.solo);
           return (
             <section
               key={track.stem}
               className={`track ${silent ? "silent" : ""}`}
-              style={{ "--stem": `var(--${track.stem})`, "--row": order + 2 } as CSSProperties}
-              aria-label={STEM_NAMES[track.stem]}
+              style={{ "--stem": `var(--lane-${order + 1})`, "--row": order + 2 } as CSSProperties}
+              aria-label={name}
             >
               <div className="controls">
-                <div className="controls-row">
-                  <Icon size={18} className="stem-icon" aria-hidden />
-                  <strong>{STEM_NAMES[track.stem]}</strong>
+                <div className="track-name">
                   <button
                     type="button"
                     className="toggle mute"
@@ -252,37 +298,21 @@ export function Player({ id, onBack, onError }: Props) {
                   >
                     S
                   </button>
-                  <button
-                    type="button"
-                    className="icon-button small"
-                    title={`Baixar ${STEM_NAMES[track.stem].toLowerCase()}`}
-                    onClick={() => setExporting(track.stem)}
-                  >
-                    <Download size={15} />
-                  </button>
+                  <strong>{name}</strong>
                 </div>
-                <div className="controls-row">
-                  <Slider
-                    label={`Volume de ${STEM_NAMES[track.stem].toLowerCase()}`}
-                    value={track.gain}
-                    min={0}
-                    max={2}
-                    reset={1}
-                    onChange={(gain) => setTrack(track.stem, { gain })}
-                  />
-                  <output>{Math.round(track.gain * 100)}%</output>
-                  <span className="side" aria-hidden>E</span>
-                  <Slider
-                    className="pan"
-                    label={`Lado de ${STEM_NAMES[track.stem].toLowerCase()}`}
-                    value={track.pan}
-                    min={-1}
-                    max={1}
-                    reset={0}
-                    onChange={(pan) => setTrack(track.stem, { pan: Math.abs(pan) < 0.06 ? 0 : pan })}
-                  />
-                  <span className="side" aria-hidden>D</span>
-                </div>
+                <Slider
+                  label={`Volume de ${name.toLowerCase()}`}
+                  value={track.gain}
+                  min={0}
+                  max={2}
+                  reset={1}
+                  onChange={(gain) => setTrack(track.stem, { gain })}
+                />
+                <PanKnob
+                  label={`Lado de ${name.toLowerCase()}`}
+                  value={track.pan}
+                  onChange={(pan) => setTrack(track.stem, { pan })}
+                />
               </div>
               <Lane duration={duration} onSeek={seek}>
                 <Waveform peaks={peaks.subarray(index * slice, (index + 1) * slice)} />
@@ -290,6 +320,15 @@ export function Player({ id, onBack, onError }: Props) {
             </section>
           );
         })}
+        <button
+          type="button"
+          className="text-button reset-mixer"
+          title="Restaurar volumes, lados, mudos e solos"
+          disabled={!mixerChanged}
+          onClick={resetMixer}
+        >
+          Restaurar
+        </button>
         <div className="overlay" aria-hidden>
           {mix.region && (
             <div
@@ -298,66 +337,88 @@ export function Player({ id, onBack, onError }: Props) {
                 left: `${(mix.region.start / duration) * 100}%`,
                 width: `${((mix.region.end - mix.region.start) / duration) * 100}%`,
               }}
-            />
+            >
+              <span>
+                {time(mix.region.start)} – {time(mix.region.end)}
+              </span>
+            </div>
           )}
           <div className="playhead" />
         </div>
       </div>
 
       <footer className="transport">
-        <div className="transport-side">
-          <Stepper
-            label="Velocidade"
-            value={speedLabel(mix.speed)}
-            changed={mix.speed !== 1}
-            onLess={() => setSpeed(mix.speed - 0.05)}
-            onMore={() => setSpeed(mix.speed + 0.05)}
-            onReset={() => setSpeed(1)}
-          />
-          <Stepper
-            label="Tom"
-            value={signed(mix.semitones)}
-            changed={mix.semitones !== 0}
-            onLess={() => setTone(mix.semitones - 1)}
-            onMore={() => setTone(mix.semitones + 1)}
-            onReset={() => setTone(0)}
-          />
-        </div>
         <div className="transport-center">
-          <button
-            type="button"
-            className="icon-button"
-            title="Voltar ao início"
-            onClick={() => seek(mix.region?.start ?? 0)}
-          >
-            <SkipBack size={20} />
-          </button>
-          <button type="button" className="play" title={playing ? "Pausar" : "Tocar"} onClick={toggle}>
-            {playing ? <Pause size={24} fill="currentColor" /> : <Play size={24} fill="currentColor" />}
-          </button>
-          <button
-            type="button"
-            className="icon-button"
-            aria-pressed={mix.region !== null}
-            title="Repetir um trecho"
-            onClick={toggleRegion}
-          >
-            <Repeat size={20} />
-          </button>
+          <div className="transport-buttons">
+            <Menu
+              up
+              className="icon-button"
+              title="Volume geral"
+              changed={mix.master !== 1}
+              label={<Volume2 size={20} />}
+            >
+              <Slider
+                label="Volume geral"
+                value={mix.master}
+                min={0}
+                max={1}
+                reset={1}
+                onChange={(master) => change((current) => ({ ...current, master }))}
+              />
+            </Menu>
+            <button
+              type="button"
+              className="icon-button bright"
+              title={`Voltar ${SKIP} segundos`}
+              onClick={() => seek(position.current - SKIP)}
+            >
+              <Rewind size={21} fill="currentColor" />
+            </button>
+            <button type="button" className="play" title={playing ? "Pausar" : "Tocar"} onClick={toggle}>
+              {playing ? <Pause size={26} fill="currentColor" /> : <Play size={26} fill="currentColor" />}
+            </button>
+            <button
+              type="button"
+              className="icon-button bright"
+              title={`Avançar ${SKIP} segundos`}
+              onClick={() => seek(position.current + SKIP)}
+            >
+              <FastForward size={21} fill="currentColor" />
+            </button>
+            <button
+              type="button"
+              className="icon-button"
+              aria-pressed={mix.region !== null}
+              title="Repetir um trecho"
+              onClick={toggleRegion}
+            >
+              <Repeat size={19} />
+            </button>
+          </div>
+          <div className="progress-row">
+            <span ref={clock} className="clock">
+              0:00
+            </span>
+            <input
+              ref={progress}
+              type="range"
+              aria-label="Posição na música"
+              min={0}
+              max={duration}
+              step={0.1}
+              defaultValue={0}
+              onChange={(event) => seek(Number(event.target.value))}
+            />
+            <span>{time(duration)}</span>
+          </div>
         </div>
-        <div className="transport-side end">
-          <span className="clock">
-            <span ref={clock}>0:00</span> / {time(duration)}
-          </span>
-          <Volume2 size={18} aria-hidden />
-          <Slider
-            label="Volume geral"
-            value={mix.master}
-            min={0}
-            max={1}
-            reset={1}
-            onChange={(master) => change((current) => ({ ...current, master }))}
-          />
+        <div className="transport-end">
+          <button type="button" className="pill" disabled title="Ainda não disponível">
+            <MessageSquareQuote size={17} aria-hidden /> Letra
+          </button>
+          <button type="button" className="pill" disabled title="Ainda não disponível">
+            <KeyboardMusic size={18} aria-hidden /> Acordes
+          </button>
         </div>
       </footer>
 
@@ -370,65 +431,6 @@ export function Player({ id, onBack, onError }: Props) {
         />
       )}
     </main>
-  );
-}
-
-function Slider(props: {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  reset: number;
-  className?: string;
-  onChange(value: number): void;
-}) {
-  const { label, value, min, max } = props;
-  return (
-    <input
-      type="range"
-      className={props.className}
-      aria-label={label}
-      title={`${label} (duplo clique restaura)`}
-      min={min}
-      max={max}
-      step={0.01}
-      value={value}
-      style={{ "--fill": `${((value - min) / (max - min)) * 100}%` } as CSSProperties}
-      onChange={(event) => props.onChange(Number(event.target.value))}
-      onDoubleClick={() => props.onChange(props.reset)}
-    />
-  );
-}
-
-function Stepper(props: {
-  label: string;
-  value: string;
-  changed: boolean;
-  onLess(): void;
-  onMore(): void;
-  onReset(): void;
-}) {
-  const name = props.label.toLowerCase();
-  return (
-    <div className="stepper" role="group" aria-label={props.label}>
-      <span className="stepper-label">
-        {props.label}
-        {props.changed && (
-          <button type="button" title={`Restaurar ${name}`} onClick={props.onReset}>
-            <RotateCcw size={11} />
-          </button>
-        )}
-      </span>
-      <div>
-        <button type="button" className="icon-button small" title={`Diminuir ${name}`} onClick={props.onLess}>
-          <Minus size={15} />
-        </button>
-        <output className={props.changed ? "changed" : ""}>{props.value}</output>
-        <button type="button" className="icon-button small" title={`Aumentar ${name}`} onClick={props.onMore}>
-          <Plus size={15} />
-        </button>
-      </div>
-    </div>
   );
 }
 
@@ -459,8 +461,14 @@ function Ruler(props: {
 }) {
   const { duration, region } = props;
   const drag = useRef<{ x: number; anchor: number; moved: boolean } | null>(null);
-  const step = [5, 10, 15, 30, 60, 120, 300].find((size) => duration / size <= 12) ?? 600;
-  const marks = Array.from({ length: Math.ceil(duration / step) }, (_, i) => i * step);
+  // Um traço por segundo; em músicas longas, mais espaçados.
+  const step = [1, 2, 5, 10, 30].find((size) => duration / size <= 240) ?? 60;
+  const ticks = Array.from({ length: Math.ceil(duration / step) }, (_, index) => index);
+  const lines = (major: boolean) =>
+    ticks
+      .filter((index) => (index % 5 === 0) === major)
+      .map((index) => `M${index * step} 0V1`)
+      .join("");
 
   const down = (event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
@@ -499,11 +507,12 @@ function Ruler(props: {
         drag.current = null;
       }}
     >
-      {marks.map((mark) => (
-        <span key={mark} style={{ left: `${(mark / duration) * 100}%` }}>
-          {time(mark)}
-        </span>
-      ))}
+      <svg viewBox={`0 0 ${duration} 1`} preserveAspectRatio="none" aria-hidden>
+        <path d={lines(false)} />
+      </svg>
+      <svg className="major" viewBox={`0 0 ${duration} 1`} preserveAspectRatio="none" aria-hidden>
+        <path d={lines(true)} />
+      </svg>
     </div>
   );
 }

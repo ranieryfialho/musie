@@ -6,9 +6,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use musie_app::Outcome;
-use musie_domain::{SeparationRequest, StemFormat, WorkerEvent};
+use musie_domain::{Model, SeparationRequest, StemFormat, WorkerEvent};
 
 #[derive(Parser)]
 #[command(
@@ -27,6 +27,12 @@ enum Command {
     Separate(SeparateArgs),
 }
 
+#[derive(Clone, Copy, ValueEnum)]
+enum Quality {
+    Rapida,
+    Alta,
+}
+
 #[derive(Args)]
 struct SeparateArgs {
     /// Arquivo MP3, WAV, FLAC, M4A ou OGG
@@ -34,9 +40,9 @@ struct SeparateArgs {
     /// Pasta das faixas (padrão: "<música>-faixas", ao lado do arquivo)
     #[arg(short, long)]
     output: Option<PathBuf>,
-    /// Modelo ONNX (padrão: pasta de dados do musie)
-    #[arg(long, env = "MUSIE_MODEL")]
-    model: Option<PathBuf>,
+    /// Qualidade: "alta" separa melhor, mas demora umas cinco vezes mais
+    #[arg(short, long, value_enum, default_value_t = Quality::Rapida)]
+    quality: Quality,
     /// Biblioteca do ONNX Runtime (padrão: pasta de dados do musie)
     #[arg(long, env = "MUSIE_RUNTIME")]
     runtime: Option<PathBuf>,
@@ -66,15 +72,15 @@ fn separate(args: SeparateArgs) -> Result<ExitCode> {
                 .with_file_name(format!("{}-faixas", name.to_string_lossy()))
         }
     };
+    let model = match args.quality {
+        Quality::Rapida => Model::Htdemucs,
+        Quality::Alta => Model::ScnetXl,
+    };
     let request = SeparationRequest {
         input: existing(&args.input, "a música")?,
         output_dir,
-        model: existing(
-            &args
-                .model
-                .unwrap_or_else(|| data.join("models/htdemucs.onnx")),
-            "o modelo",
-        )?,
+        model,
+        model_path: model_path(&data, model)?,
         runtime: existing(
             &args
                 .runtime
@@ -130,6 +136,16 @@ fn show(event: &WorkerEvent, interactive: bool) {
     } else {
         eprintln!("{text}");
     }
+}
+
+/// Modelo da pasta de dados, baixado no primeiro uso.
+fn model_path(data: &Path, model: Model) -> Result<PathBuf> {
+    let path = data.join("models").join(format!("{}.onnx", model.name()));
+    if !path.is_file() {
+        eprintln!("Baixando o modelo de separação (só na primeira vez)...");
+        musie_model::install(model, &path, |_| Ok(()))?;
+    }
+    Ok(path)
 }
 
 fn existing(path: &Path, what: &str) -> Result<PathBuf> {

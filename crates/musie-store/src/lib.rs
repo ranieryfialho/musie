@@ -7,9 +7,9 @@ use musie_domain::Mix;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Serialize;
 
-const VERSION: i64 = 1;
-const SCHEMA: &str = "
-    CREATE TABLE songs (
+/// Cada item leva a biblioteca de uma versão à seguinte. Nunca altere os antigos.
+const MIGRATIONS: [&str; 2] = [
+    "CREATE TABLE songs (
         id TEXT PRIMARY KEY,
         title TEXT NOT NULL,
         artist TEXT,
@@ -17,9 +17,9 @@ const SCHEMA: &str = "
         model TEXT NOT NULL,
         mix TEXT,
         created_at INTEGER NOT NULL DEFAULT (unixepoch('subsec') * 1000)
-    ) STRICT;
-    PRAGMA user_version = 1;
-";
+    ) STRICT",
+    "ALTER TABLE songs ADD COLUMN source TEXT",
+];
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Song {
@@ -46,14 +46,15 @@ impl Store {
 
     fn prepare(mut connection: Connection) -> Result<Self> {
         let transaction = connection.transaction()?;
-        let version: i64 = transaction.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        let version: u32 = transaction.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         ensure!(
-            version <= VERSION,
+            version as usize <= MIGRATIONS.len(),
             "a biblioteca foi criada por uma versão mais nova do musie"
         );
-        if version == 0 {
-            transaction.execute_batch(SCHEMA)?;
+        for migration in &MIGRATIONS[version as usize..] {
+            transaction.execute_batch(migration)?;
         }
+        transaction.pragma_update(None, "user_version", MIGRATIONS.len() as u32)?;
         transaction.commit()?;
         Ok(Self(connection))
     }
@@ -74,11 +75,42 @@ impl Store {
         Ok(self.0.query_row(sql, [id], song).optional()?)
     }
 
-    pub fn add(&self, song: &Song) -> Result<()> {
+    /// Música importada de um link, identificado por `source`.
+    pub fn song_from(&self, source: &str) -> Result<Option<Song>> {
+        let sql = "SELECT id, title, artist, duration, model FROM songs WHERE source = ?1";
+        Ok(self.0.query_row(sql, [source], song).optional()?)
+    }
+
+    pub fn add(&self, song: &Song, source: Option<&str>) -> Result<()> {
         self.0.execute(
-            "INSERT INTO songs (id, title, artist, duration, model) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![song.id, song.title, song.artist, song.duration, song.model],
+            "INSERT INTO songs (id, title, artist, duration, model, source)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                song.id,
+                song.title,
+                song.artist,
+                song.duration,
+                song.model,
+                source
+            ],
         )?;
+        Ok(())
+    }
+
+    /// De onde a música veio: `youtube:ID` ou `file:/caminho`.
+    pub fn source(&self, id: &str) -> Result<Option<String>> {
+        let sql = "SELECT source FROM songs WHERE id = ?1";
+        Ok(self
+            .0
+            .query_row(sql, [id], |row| row.get(0))
+            .optional()?
+            .flatten())
+    }
+
+    /// Registra que as faixas foram refeitas por outro modelo.
+    pub fn set_model(&self, id: &str, model: &str) -> Result<()> {
+        let sql = "UPDATE songs SET model = ?2 WHERE id = ?1";
+        self.0.execute(sql, [id, model])?;
         Ok(())
     }
 
@@ -134,7 +166,11 @@ mod tests {
                 duration: 12.5,
                 model: "m".into(),
             };
-            store.add(&song).unwrap();
+            store.add(&song, Some(&format!("youtube:{id}"))).unwrap();
+            assert_eq!(
+                store.song_from(&format!("youtube:{id}")).unwrap(),
+                Some(song.clone())
+            );
             assert_eq!(store.song(id).unwrap(), Some(song));
         }
         let ids: Vec<_> = store
@@ -153,7 +189,27 @@ mod tests {
         store.save_mix("a", &mix).unwrap();
         assert_eq!(store.mix("a").unwrap(), mix);
 
+        assert_eq!(store.source("a").unwrap().as_deref(), Some("youtube:a"));
+        store.set_model("a", "n").unwrap();
+        assert_eq!(store.song("a").unwrap().unwrap().model, "n");
+        assert_eq!(store.mix("a").unwrap(), mix);
+
         store.remove("a").unwrap();
         assert_eq!(store.song("a").unwrap(), None);
+    }
+
+    #[test]
+    fn upgrades_the_first_version() {
+        let connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch(MIGRATIONS[0]).unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO songs (id, title, duration, model) VALUES ('a', 'Antiga', 1.0, 'm');
+                 PRAGMA user_version = 1;",
+            )
+            .unwrap();
+        let store = Store::prepare(connection).unwrap();
+        assert_eq!(store.songs().unwrap()[0].title, "Antiga");
+        assert_eq!(store.song_from("youtube:x").unwrap(), None);
     }
 }

@@ -2,3 +2,7 @@
 /refs
 __pycache__/
 *.onnx
+node_modules/
+/apps/desktop/dist
+/apps/desktop/src-tauri/gen
+/apps/desktop/src-tauri/bundle

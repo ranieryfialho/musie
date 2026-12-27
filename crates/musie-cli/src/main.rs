@@ -8,7 +8,7 @@ use std::time::Instant;
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
 use musie_app::Outcome;
-use musie_domain::{SeparationRequest, WorkerEvent};
+use musie_domain::{SeparationRequest, StemFormat, WorkerEvent};
 
 #[derive(Parser)]
 #[command(
@@ -82,6 +82,7 @@ fn separate(args: SeparateArgs) -> Result<ExitCode> {
             "o ONNX Runtime",
         )?,
         threads: args.threads,
+        format: StemFormat::Export,
     };
     let worker = std::env::current_exe()?
         .with_file_name(format!("musie-worker{}", std::env::consts::EXE_SUFFIX));
@@ -99,7 +100,7 @@ fn separate(args: SeparateArgs) -> Result<ExitCode> {
         eprintln!();
     }
     match result? {
-        Outcome::Finished(stems) => {
+        Outcome::Finished { stems, .. } => {
             for file in stems {
                 println!("{}", file.path.display());
             }

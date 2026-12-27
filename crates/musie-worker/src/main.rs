@@ -8,12 +8,12 @@ use std::process::ExitCode;
 
 use anyhow::{Context, Result};
 use musie_audio::Stereo;
-use musie_domain::{SAMPLE_RATE, SeparationRequest, StemFile, WorkerEvent};
+use musie_domain::{SAMPLE_RATE, SeparationRequest, StemFile, StemFormat, WorkerEvent};
 use musie_infer::Separator;
 
 fn main() -> ExitCode {
     let (event, code) = match run() {
-        Ok(stems) => (WorkerEvent::Finished { stems }, ExitCode::SUCCESS),
+        Ok((stems, frames)) => (WorkerEvent::Finished { stems, frames }, ExitCode::SUCCESS),
         Err(error) => (
             WorkerEvent::Failed {
                 message: format!("{error:#}"),
@@ -25,7 +25,7 @@ fn main() -> ExitCode {
     code
 }
 
-fn run() -> Result<Vec<StemFile>> {
+fn run() -> Result<(Vec<StemFile>, u64)> {
     let mut line = String::new();
     std::io::stdin().read_line(&mut line)?;
     let request: SeparationRequest = serde_json::from_str(&line).context("pedido inválido")?;
@@ -43,20 +43,24 @@ fn run() -> Result<Vec<StemFile>> {
     })?;
 
     emit(&WorkerEvent::Writing);
-    separated
-        .into_iter()
-        .map(|(stem, channels)| {
-            let path = request.output_dir.join(format!("{}.wav", stem.file_stem()));
-            musie_audio::write_wav(
-                &path,
-                &Stereo {
-                    channels,
-                    sample_rate: SAMPLE_RATE,
-                },
-            )?;
-            Ok(StemFile { stem, path })
-        })
-        .collect()
+    let frames = mix.frames() as u64;
+    let mut stems = Vec::new();
+    for (stem, channels) in separated {
+        let audio = Stereo {
+            channels,
+            sample_rate: SAMPLE_RATE,
+        };
+        let path = request.output_dir.join(format!("{}.wav", stem.file_stem()));
+        match request.format {
+            StemFormat::Export => musie_audio::write_wav(&path, &audio)?,
+            StemFormat::Library => {
+                musie_audio::write_library_wav(&path, &audio)?;
+                std::fs::write(path.with_extension("peaks"), musie_audio::peaks(&audio))?;
+            }
+        }
+        stems.push(StemFile { stem, path });
+    }
+    Ok((stems, frames))
 }
 
 fn emit(event: &WorkerEvent) {

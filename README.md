@@ -6,21 +6,52 @@ Created in [T3 Code](https://t3.codes).
 
 Separador de faixas para músicos, em Rust. Tudo roda no seu computador, sem servidor e sem conta.
 
-> Em desenvolvimento. Por enquanto só existe a separação pelo terminal, no Linux x86_64.
+> Em desenvolvimento, por enquanto só para Linux x86_64.
+
+- Separa a música em voz, bateria, baixo e outros
+- Mixer com volume, lado, mudo e solo por faixa
+- Velocidade de 0,5× a 1,5× e tom de −12 a +12 semitons, independentes; a bateria não muda de tom
+- Repetição de um trecho
+- Exporta uma faixa ou a mixagem em MP3 ou WAV
+
+## Preparar
+
+Requer Rust, Node.js, um compilador C, [uv](https://docs.astral.sh/uv/) (só para converter o modelo) e
+as bibliotecas do sistema. No Ubuntu:
+
+```bash
+sudo apt install build-essential pkg-config clang libasound2-dev libssl-dev \
+  libwebkit2gtk-4.1-dev librsvg2-dev libxdo-dev libayatana-appindicator3-dev
+./tools/setup-dev.sh              # baixa o ONNX Runtime e converte o modelo, uma única vez
+cd apps/desktop && npm install
+```
 
 ## Usar
 
-Requer Rust, um compilador C e [uv](https://docs.astral.sh/uv/) (só para preparar o modelo).
+```bash
+npm run app                       # aplicativo em modo de desenvolvimento
+npm run dev                       # só a tela, no navegador, com dados fictícios
+APPIMAGE_EXTRACT_AND_RUN=1 NO_STRIP=1 npm run bundle   # gera AppImage e .deb em target/release/bundle
+```
+
+O pacote não inclui o modelo: na primeira abertura, o aplicativo pede o arquivo `htdemucs.onnx`, que o
+`setup-dev.sh` deixa em `~/.local/share/musie/models`.
+
+Também dá para separar pelo terminal, na raiz do projeto:
 
 ```bash
-./tools/setup-dev.sh        # baixa o ONNX Runtime e converte o modelo, uma única vez
 cargo build --release
 ./target/release/musie separate musica.mp3
 ```
 
-As faixas `voz`, `bateria`, `baixo` e `outros` saem em WAV na pasta `musica-faixas`.
-Aceita MP3, WAV, FLAC, M4A e OGG. Ctrl+C cancela sem deixar arquivos pela metade.
-A separação usa cerca de 2,6 GB de memória.
+A separação usa cerca de 2,6 GB de memória. Cada minuto de música ocupa cerca de 42 MB na biblioteca.
+
+## Testes
+
+```bash
+cargo test
+MUSIE_TEST_SONG=/caminho/musica.mp3 cargo test --release -p musie-app -- --ignored   # com o modelo real
+```
 
 ## Organização
 
@@ -30,10 +61,15 @@ A separação usa cerca de 2,6 GB de memória.
 | `musie-audio` | Leitura, conversão de taxa e gravação |
 | `musie-infer` | Modelo de separação no ONNX Runtime |
 | `musie-worker` | Processo isolado que faz o trabalho pesado |
-| `musie-app` | Casos de uso, compartilhados com a futura interface |
+| `musie-engine` | Mixer, velocidade, tom e reprodução |
+| `musie-store` | Biblioteca em SQLite |
+| `musie-app` | Casos de uso: biblioteca, separação e exportação |
 | `musie-cli` | Comando `musie` |
+| `apps/desktop` | Aplicativo em Tauri e React |
 
 ## Licenças
 
 O código é MIT. Os pesos do htdemucs não fazem parte deste repositório: o autor informa que a
 [licença deles não é clara](https://github.com/adefossez/demucs#license), então confira antes de uso comercial.
+
+A exportação em MP3 usa o LAME, sob LGPL.

@@ -1,0 +1,6 @@
+{
+  "bundle": {
+    "externalBin": ["bundle/musie-worker"],
+    "resources": { "bundle/libonnxruntime.so": "libonnxruntime.so" }
+  }
+}

@@ -10,9 +10,9 @@ use rubato::{Fft, FixedSync, Resampler};
 use symphonia::core::codecs::audio::AudioDecoderOptions;
 use symphonia::core::errors::Error as DecodeError;
 use symphonia::core::formats::probe::Hint;
-use symphonia::core::formats::{FormatOptions, TrackType};
+use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
 use symphonia::core::io::MediaSourceStream;
-use symphonia::core::meta::MetadataOptions;
+use symphonia::core::meta::{MetadataOptions, StandardTag};
 
 /// Áudio estéreo com um vetor por canal.
 #[derive(Clone, Debug)]
@@ -33,20 +33,55 @@ pub fn load(path: &Path, sample_rate: u32) -> Result<Stereo> {
     resample(audio, sample_rate)
 }
 
-fn decode(path: &Path) -> Result<Stereo> {
+fn probe(path: &Path) -> Result<Box<dyn FormatReader>> {
     let source = MediaSourceStream::new(Box::new(File::open(path)?), Default::default());
     let mut hint = Hint::new();
     if let Some(extension) = path.extension().and_then(|value| value.to_str()) {
         hint.with_extension(extension);
     }
-    let mut format = symphonia::default::get_probe()
+    symphonia::default::get_probe()
         .probe(
             &hint,
             source,
             FormatOptions::default(),
             MetadataOptions::default(),
         )
-        .context("formato de áudio não reconhecido")?;
+        .context("formato de áudio não reconhecido")
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Tags {
+    pub title: Option<String>,
+    pub artist: Option<String>,
+}
+
+/// Título e artista gravados no arquivo, quando existem.
+pub fn tags(path: &Path) -> Tags {
+    let mut tags = Tags::default();
+    let Ok(mut format) = probe(path) else {
+        return tags;
+    };
+    let mut metadata = format.metadata();
+    let Some(revision) = metadata.skip_to_latest() else {
+        return tags;
+    };
+    let containers = std::iter::once(&revision.media)
+        .chain(revision.per_track.iter().map(|track| &track.metadata));
+    for tag in containers.flat_map(|container| &container.tags) {
+        let (slot, value) = match &tag.std {
+            Some(StandardTag::TrackTitle(value)) => (&mut tags.title, value),
+            Some(StandardTag::Artist(value)) => (&mut tags.artist, value),
+            _ => continue,
+        };
+        if slot.is_none() && !value.trim().is_empty() {
+            *slot = Some(value.trim().to_owned());
+        }
+    }
+    tags
+}
+
+fn decode(path: &Path) -> Result<Stereo> {
+    let mut format = probe(path)?;
     let track = format
         .default_track(TrackType::Audio)
         .context("o arquivo não tem áudio")?;
@@ -151,6 +186,46 @@ pub fn write_wav(path: &Path, audio: &Stereo) -> Result<()> {
     }
     writer.finalize()?;
     Ok(())
+}
+
+/// Folga da biblioteca: uma faixa separada pode passar do pico da música original.
+pub const LIBRARY_HEADROOM: f32 = 2.0;
+
+/// Formato interno da biblioteca: WAV de 16 bits com `LIBRARY_HEADROOM`.
+pub fn write_library_wav(path: &Path, audio: &Stereo) -> Result<()> {
+    let spec = hound::WavSpec {
+        channels: 2,
+        sample_rate: audio.sample_rate,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let mut writer = hound::WavWriter::create(path, spec)
+        .with_context(|| format!("não foi possível gravar {}", path.display()))?;
+    for (left, right) in audio.channels[0].iter().zip(&audio.channels[1]) {
+        for value in [left, right] {
+            writer.write_sample((value / LIBRARY_HEADROOM * 32_768.0).round() as i16)?;
+        }
+    }
+    writer.finalize()?;
+    Ok(())
+}
+
+pub const PEAKS_PER_SECOND: usize = 50;
+
+/// Um valor de 0 a 255 para cada 1/50 de segundo, para desenhar a forma de onda.
+pub fn peaks(audio: &Stereo) -> Vec<u8> {
+    let size = audio.sample_rate as usize / PEAKS_PER_SECOND;
+    audio.channels[0]
+        .chunks(size)
+        .zip(audio.channels[1].chunks(size))
+        .map(|(left, right)| {
+            let peak = left
+                .iter()
+                .chain(right)
+                .fold(0.0f32, |peak, v| peak.max(v.abs()));
+            (peak.min(1.0) * 255.0).round() as u8
+        })
+        .collect()
 }
 
 #[cfg(test)]

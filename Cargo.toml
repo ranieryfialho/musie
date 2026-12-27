@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "apps/desktop/src-tauri"]
+default-members = ["crates/*"]
 
 [workspace.package]
 version = "0.1.0"
@@ -12,9 +13,14 @@ musie-domain = { path = "crates/musie-domain" }
 musie-audio = { path = "crates/musie-audio" }
 musie-infer = { path = "crates/musie-infer" }
 musie-app = { path = "crates/musie-app" }
+musie-engine = { path = "crates/musie-engine" }
+musie-store = { path = "crates/musie-store" }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[profile.test]
+opt-level = 2
 
 [profile.dev.package."*"]
 opt-level = 2

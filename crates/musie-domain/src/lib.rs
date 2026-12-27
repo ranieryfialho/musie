@@ -1,6 +1,10 @@
+mod mix;
+
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+
+pub use mix::{LoopRegion, MAX_GAIN, Mix, SEMITONE_RANGE, SPEED_RANGE, Track};
 
 pub const SAMPLE_RATE: u32 = 44_100;
 
@@ -14,6 +18,8 @@ pub enum Stem {
 }
 
 impl Stem {
+    pub const ALL: [Self; 4] = [Self::Vocals, Self::Drums, Self::Bass, Self::Other];
+
     pub const fn file_stem(self) -> &'static str {
         match self {
             Self::Vocals => "voz",
@@ -24,6 +30,16 @@ impl Stem {
     }
 }
 
+/// Como o worker grava as faixas.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StemFormat {
+    /// WAV de 32 bits, para o usuário.
+    Export,
+    /// WAV compacto e formas de onda, para a biblioteca do aplicativo.
+    Library,
+}
+
 /// Pedido enviado ao worker, em uma linha JSON pelo stdin.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SeparationRequest {
@@ -32,6 +48,7 @@ pub struct SeparationRequest {
     pub model: PathBuf,
     pub runtime: PathBuf,
     pub threads: usize,
+    pub format: StemFormat,
 }
 
 /// Eventos emitidos pelo worker, um JSON por linha no stdout.
@@ -42,7 +59,7 @@ pub enum WorkerEvent {
     LoadingModel,
     Separating { completed: usize, total: usize },
     Writing,
-    Finished { stems: Vec<StemFile> },
+    Finished { stems: Vec<StemFile>, frames: u64 },
     Failed { message: String },
 }
 

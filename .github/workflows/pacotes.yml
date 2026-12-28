@@ -1,15 +1,13 @@
-# Testa e gera os instaladores. Roda ao criar uma versão (v1.2.3), pela página
-# "Actions" ou quando este processo de build muda.
+# Testa e gera os instaladores. Roda ao criar uma versão (v1.2.3) ou pela página
+# "Actions", útil para conferir o build antes de lançar.
 name: Pacotes
 
 on:
   push:
     tags: ["v*"]
-    branches: ["**"]
-    paths: [".github/workflows/pacotes.yml", "tools/*.sh", "tools/*.ps1", "apps/desktop/prepare-bundle.sh"]
   workflow_dispatch:
 
-# Um envio novo substitui a execução anterior da mesma branch.
+# Uma execução nova substitui a anterior da mesma branch ou versão.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true

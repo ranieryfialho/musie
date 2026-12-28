@@ -162,6 +162,31 @@ export interface Job {
   remaining: number | null;
   model: Model;
   error: string | null;
+  /** Lugar que a música vai ocupar em uma playlist. */
+  item: { playlist: number; id: number } | null;
+}
+
+export interface PlaylistItem {
+  id: number;
+  title: string;
+  artist: string | null;
+  duration: number | null;
+  /** Música da biblioteca. Nula enquanto não for separada. */
+  song: string | null;
+}
+
+export interface Playlist {
+  id: number;
+  name: string;
+  items: PlaylistItem[];
+}
+
+/** Música de um link de playlist, ainda não importada. */
+export interface LinkTrack {
+  source: string;
+  title: string;
+  artist: string | null;
+  duration: number | null;
 }
 
 export interface ExportOptions {
@@ -182,6 +207,11 @@ export interface Resolution {
   videos: Video[];
   searched: boolean;
 }
+
+/** O que há em um link. `partial` indica que o site pode ter mais músicas. */
+export type Found =
+  | ({ kind: "song" } & Resolution)
+  | { kind: "playlist"; name: string; tracks: LinkTrack[]; partial: boolean };
 
 type Unsubscribe = () => void;
 
@@ -208,8 +238,18 @@ export interface Api {
   importSongs(paths: string[], model: Model): Promise<void>;
   linkToolsReady(): Promise<boolean>;
   installLinkTools(): Promise<void>;
-  resolveLink(link: string): Promise<Resolution>;
+  resolveLink(link: string): Promise<Found>;
   importVideo(id: string, title: string, artist: string | null, model: Model): Promise<void>;
+  playlists(): Promise<Playlist[]>;
+  /** Cria a playlist e põe as músicas na fila. Devolve o identificador. */
+  importPlaylist(name: string, tracks: LinkTrack[], model: Model): Promise<number>;
+  /** Separa as músicas que faltam. */
+  resumePlaylist(id: number, model: Model): Promise<void>;
+  pausePlaylist(id: number): Promise<void>;
+  renamePlaylist(id: number, name: string): Promise<void>;
+  /** Com `songs`, apaga também as músicas que não estão em outra playlist. */
+  removePlaylist(id: number, songs: boolean): Promise<void>;
+  removePlaylistItem(id: number): Promise<void>;
   /** `false` quando é preciso indicar o arquivo original de novo. */
   improveSong(id: string): Promise<boolean>;
   cancelJob(id: number): Promise<void>;

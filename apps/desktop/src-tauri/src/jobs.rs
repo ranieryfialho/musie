@@ -7,8 +7,9 @@ use std::time::{Duration, Instant};
 use anyhow::{Result, ensure};
 use musie_app::{Imported, Library, Origin, Tools};
 use musie_domain::{Model, Place, WorkerEvent};
-use musie_import::{Downloaded, Toolbox};
+use musie_import::{Downloaded, SongInfo, Toolbox, find};
 use musie_model::Package;
+use musie_store::Item;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
@@ -32,10 +33,19 @@ pub struct Job {
     remaining: Option<u64>,
     error: Option<String>,
     model: Model,
+    /// Item de playlist que esta tarefa preenche.
+    item: Option<Slot>,
     #[serde(skip)]
     input: Input,
     #[serde(skip)]
     cancelled: Arc<AtomicBool>,
+}
+
+/// Lugar de uma música em uma playlist.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Slot {
+    pub playlist: i64,
+    pub id: i64,
 }
 
 #[derive(Clone, Debug)]
@@ -46,9 +56,26 @@ pub enum Input {
         title: String,
         artist: Option<String>,
     },
+    /// Só se sabe o nome: a gravação é escolhida pela busca do YouTube.
+    Search(SongInfo),
 }
 
 impl Input {
+    pub fn from_item(item: Item) -> Self {
+        match item.source.strip_prefix("youtube:") {
+            Some(id) => Self::Video {
+                id: id.to_owned(),
+                title: item.title,
+                artist: item.artist,
+            },
+            None => Self::Search(SongInfo {
+                title: item.title,
+                artist: item.artist,
+                duration: item.duration,
+            }),
+        }
+    }
+
     fn title(&self) -> String {
         match self {
             Self::File(path) => path
@@ -56,7 +83,7 @@ impl Input {
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned(),
-            Self::Video { title, .. } => title.clone(),
+            Self::Video { title, .. } | Self::Search(SongInfo { title, .. }) => title.clone(),
         }
     }
 }
@@ -104,9 +131,44 @@ impl Jobs {
     }
 
     pub fn add(&self, inputs: Vec<Input>, model: Model) {
+        let inputs = inputs.into_iter().map(|input| (input, None)).collect();
+        self.enqueue(inputs, model);
+    }
+
+    /// Põe na fila os itens de uma playlist que ainda não estiverem nela.
+    pub fn add_items(&self, playlist: i64, items: Vec<Item>, model: Model) {
+        let inputs = {
+            let mut board = lock(&self.board);
+            // Os que falharam são tentados de novo.
+            board.jobs.retain(|job| {
+                job.status != Status::Failed
+                    || job.item.is_none_or(|slot| slot.playlist != playlist)
+            });
+            let waiting = |id| {
+                board.jobs.iter().any(|job| {
+                    job.item.is_some_and(|slot| slot.id == id)
+                        && !job.cancelled.load(Ordering::Relaxed)
+                })
+            };
+            items
+                .into_iter()
+                .filter(|item| !waiting(item.id))
+                .map(|item| {
+                    let slot = Slot {
+                        playlist,
+                        id: item.id,
+                    };
+                    (Input::from_item(item), Some(slot))
+                })
+                .collect()
+        };
+        self.enqueue(inputs, model);
+    }
+
+    fn enqueue(&self, inputs: Vec<(Input, Option<Slot>)>, model: Model) {
         {
             let mut board = lock(&self.board);
-            for input in inputs {
+            for (input, item) in inputs {
                 board.next_id += 1;
                 let id = board.next_id;
                 board.jobs.push(Job {
@@ -118,6 +180,7 @@ impl Jobs {
                     remaining: None,
                     error: None,
                     model,
+                    item,
                     input,
                     cancelled: Arc::default(),
                 });
@@ -129,8 +192,16 @@ impl Jobs {
 
     /// Cancela uma tarefa ou dispensa o aviso de uma que falhou.
     pub fn cancel(&self, id: u64) {
+        self.cancel_all(|job| job.id == id);
+    }
+
+    pub fn cancel_items(&self, matches: impl Fn(Slot) -> bool) {
+        self.cancel_all(|job| job.item.is_some_and(&matches));
+    }
+
+    fn cancel_all(&self, matches: impl Fn(&Job) -> bool) {
         lock(&self.board).jobs.retain(|job| {
-            if job.id != id {
+            if !matches(job) {
                 return true;
             }
             job.cancelled.store(true, Ordering::Relaxed);
@@ -161,15 +232,20 @@ fn run_next(
 ) -> bool {
     let next = {
         let mut board = lock(board);
-        board
+        let queued = |job: &&mut Job| job.status == Status::Queued;
+        // Uma música avulsa passa na frente das playlists, que levam horas.
+        let index = board
             .jobs
             .iter_mut()
-            .find(|job| job.status == Status::Queued)
-            .map(|job| {
-                job.status = Status::Running;
-                job.stage = "Preparando";
-                job.clone()
-            })
+            .enumerate()
+            .filter(|(_, job)| queued(job))
+            .min_by_key(|(index, job)| (job.item.is_some(), *index))
+            .map(|(index, _)| index);
+        index.map(|index| &mut board.jobs[index]).map(|job| {
+            job.status = Status::Running;
+            job.stage = "Preparando";
+            job.clone()
+        })
     };
     let Some(job) = next else { return false };
     publish(app, board);
@@ -194,6 +270,12 @@ fn run_next(
                 if let Err(error) = library.analyze(&song.id, tools, &job.cancelled) {
                     eprintln!("análise de {}: {error:#}", song.title);
                 }
+            }
+            if let (Imported::Added(song) | Imported::AlreadyThere(song), Some(slot)) =
+                (&imported, job.item)
+                && let Err(error) = library.set_item_song(slot.id, &song.id)
+            {
+                eprintln!("playlist de {}: {error:#}", song.title);
             }
             lock(board).jobs.retain(|current| current.id != job.id);
             if let Imported::Added(song) | Imported::AlreadyThere(song) = imported {
@@ -246,12 +328,18 @@ fn import(
         start += DOWNLOAD_SHARE;
     }
 
+    let found;
     let (id, title, artist) = match &job.input {
         Input::File(path) => {
             let on_event = separation(start, report);
             return library.import(path, None, job.model, tools, &job.cancelled, on_event);
         }
         Input::Video { id, title, artist } => (id, title, artist),
+        Input::Search(song) => {
+            report("Procurando no YouTube", start, None);
+            found = find(song, links)?.swap_remove(0);
+            (&found.id, &song.title, &song.artist)
+        }
     };
     let source = format!("youtube:{id}");
     if let Some(song) = library.song_from(&source)?

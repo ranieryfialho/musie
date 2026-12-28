@@ -9,7 +9,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// Cada item leva a biblioteca de uma versão à seguinte. Nunca altere os antigos.
-const MIGRATIONS: [&str; 4] = [
+const MIGRATIONS: [&str; 5] = [
     "CREATE TABLE songs (
         id TEXT PRIMARY KEY,
         title TEXT NOT NULL,
@@ -22,6 +22,21 @@ const MIGRATIONS: [&str; 4] = [
     "ALTER TABLE songs ADD COLUMN source TEXT",
     "ALTER TABLE songs ADD COLUMN analysis TEXT",
     "ALTER TABLE songs ADD COLUMN lyrics TEXT",
+    "CREATE TABLE playlists (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE playlist_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        playlist INTEGER NOT NULL REFERENCES playlists (id) ON DELETE CASCADE,
+        source TEXT NOT NULL,
+        title TEXT NOT NULL,
+        artist TEXT,
+        duration REAL,
+        song TEXT REFERENCES songs (id) ON DELETE CASCADE
+    ) STRICT;
+    CREATE INDEX playlist_items_playlist ON playlist_items (playlist);
+    CREATE INDEX playlist_items_song ON playlist_items (song);",
 ];
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -31,6 +46,27 @@ pub struct Song {
     pub artist: Option<String>,
     pub duration: f64,
     pub model: String,
+}
+
+/// Música de uma playlist, na ordem da lista.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Item {
+    pub id: i64,
+    /// `youtube:ID` ou `spotify:track:ID`.
+    #[serde(skip)]
+    pub source: String,
+    pub title: String,
+    pub artist: Option<String>,
+    pub duration: Option<f64>,
+    /// Música da biblioteca. Ausente enquanto não for separada.
+    pub song: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Playlist {
+    pub id: i64,
+    pub name: String,
+    pub items: Vec<Item>,
 }
 
 pub struct Store(Connection);
@@ -48,6 +84,7 @@ impl Store {
     }
 
     fn prepare(mut connection: Connection) -> Result<Self> {
+        connection.pragma_update(None, "foreign_keys", true)?;
         let transaction = connection.transaction()?;
         let version: u32 = transaction.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         ensure!(
@@ -119,6 +156,101 @@ impl Store {
 
     pub fn remove(&self, id: &str) -> Result<()> {
         self.0.execute("DELETE FROM songs WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// Mais recentes primeiro.
+    pub fn playlists(&self) -> Result<Vec<Playlist>> {
+        let mut query = self
+            .0
+            .prepare("SELECT id, name FROM playlists ORDER BY id DESC")?;
+        let lists = query
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        lists
+            .into_iter()
+            .map(|(id, name)| {
+                Ok(Playlist {
+                    id,
+                    name,
+                    items: self.items(id)?,
+                })
+            })
+            .collect()
+    }
+
+    pub fn items(&self, playlist: i64) -> Result<Vec<Item>> {
+        let mut query = self.0.prepare(
+            "SELECT id, source, title, artist, duration, song FROM playlist_items
+             WHERE playlist = ?1 ORDER BY id",
+        )?;
+        let items = query
+            .query_map([playlist], |row| {
+                Ok(Item {
+                    id: row.get(0)?,
+                    source: row.get(1)?,
+                    title: row.get(2)?,
+                    artist: row.get(3)?,
+                    duration: row.get(4)?,
+                    song: row.get(5)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(items)
+    }
+
+    /// Cria uma playlist e devolve o identificador. `id` e `song` dos itens são ignorados.
+    pub fn add_playlist(&mut self, name: &str, items: &[Item]) -> Result<i64> {
+        let transaction = self.0.transaction()?;
+        transaction.execute("INSERT INTO playlists (name) VALUES (?1)", [name])?;
+        let id = transaction.last_insert_rowid();
+        for item in items {
+            transaction.execute(
+                "INSERT INTO playlist_items (playlist, source, title, artist, duration)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![id, item.source, item.title, item.artist, item.duration],
+            )?;
+        }
+        transaction.commit()?;
+        Ok(id)
+    }
+
+    pub fn rename_playlist(&self, id: i64, name: &str) -> Result<()> {
+        let sql = "UPDATE playlists SET name = ?2 WHERE id = ?1";
+        self.0.execute(sql, params![id, name])?;
+        Ok(())
+    }
+
+    /// As músicas continuam na biblioteca.
+    pub fn remove_playlist(&self, id: i64) -> Result<()> {
+        self.0
+            .execute("DELETE FROM playlists WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// Músicas que só estão nesta playlist.
+    pub fn exclusive_songs(&self, playlist: i64) -> Result<Vec<String>> {
+        let mut query = self.0.prepare(
+            "SELECT DISTINCT song FROM playlist_items WHERE playlist = ?1 AND song IS NOT NULL
+             AND song NOT IN (SELECT song FROM playlist_items
+                              WHERE playlist <> ?1 AND song IS NOT NULL)",
+        )?;
+        let songs = query
+            .query_map([playlist], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(songs)
+    }
+
+    /// Liga um item à música separada. Não faz nada se o item não existir mais.
+    pub fn set_item_song(&self, item: i64, song: &str) -> Result<()> {
+        let sql = "UPDATE playlist_items SET song = ?2 WHERE id = ?1";
+        self.0.execute(sql, params![item, song])?;
+        Ok(())
+    }
+
+    pub fn remove_item(&self, item: i64) -> Result<()> {
+        self.0
+            .execute("DELETE FROM playlist_items WHERE id = ?1", [item])?;
         Ok(())
     }
 
@@ -241,6 +373,54 @@ mod tests {
 
         store.remove("a").unwrap();
         assert_eq!(store.song("a").unwrap(), None);
+    }
+
+    #[test]
+    fn playlists_keep_order_and_follow_the_songs() {
+        let mut store = Store::in_memory().unwrap();
+        for id in ["a", "b"] {
+            let song = Song {
+                id: id.into(),
+                title: id.into(),
+                artist: None,
+                duration: 1.0,
+                model: "m".into(),
+            };
+            store.add(&song, None).unwrap();
+        }
+        let item = |title: &str| Item {
+            id: 0,
+            source: format!("youtube:{title}"),
+            title: title.into(),
+            artist: None,
+            duration: Some(2.0),
+            song: None,
+        };
+        let first = store
+            .add_playlist("Ensaio", &[item("z"), item("a"), item("m")])
+            .unwrap();
+        let second = store.add_playlist("Show", &[item("a")]).unwrap();
+        store.rename_playlist(first, "Ensaio geral").unwrap();
+
+        let items = store.items(first).unwrap();
+        let titles: Vec<_> = items.iter().map(|item| item.title.as_str()).collect();
+        assert_eq!(titles, ["z", "a", "m"]);
+        store.set_item_song(items[0].id, "a").unwrap();
+        store.set_item_song(items[1].id, "b").unwrap();
+        let shared = store.items(second).unwrap()[0].id;
+        store.set_item_song(shared, "b").unwrap();
+        assert_eq!(store.exclusive_songs(first).unwrap(), ["a"]);
+
+        store.remove("a").unwrap();
+        store.remove_item(items[2].id).unwrap();
+        let lists = store.playlists().unwrap();
+        assert_eq!(lists[1].name, "Ensaio geral");
+        assert_eq!(lists[1].items.len(), 1);
+        assert_eq!(lists[1].items[0].song.as_deref(), Some("b"));
+
+        store.remove_playlist(first).unwrap();
+        assert!(store.items(first).unwrap().is_empty());
+        assert!(store.song("b").unwrap().is_some());
     }
 
     #[test]

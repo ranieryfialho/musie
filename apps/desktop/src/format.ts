@@ -33,6 +33,14 @@ export function time(seconds: number): string {
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
 }
 
+/** Duração longa, como “1 h 12 min”. */
+export const length = (seconds: number) => {
+  const minutes = Math.max(1, Math.round(seconds / 60));
+  const hours = Math.floor(minutes / 60);
+  return hours ? `${hours} h ${minutes % 60} min` : `${minutes} min`;
+};
+export const count = (songs: number) => (songs === 1 ? "1 música" : `${songs} músicas`);
+
 /** Tempo que falta, arredondado para cima. */
 export const left = (seconds: number) =>
   seconds < 60 ? "falta menos de 1 min" : `faltam cerca de ${Math.ceil(seconds / 60)} min`;

@@ -1,4 +1,4 @@
-import { type Analysis, type Api, type Job, type Lyrics, type Mix, type ModelInfo, type Song, NO_EFFECTS, STEMS } from "./types";
+import { type Analysis, type Api, type Job, type Lyrics, type Mix, type ModelInfo, type Playlist, type Song, NO_EFFECTS, STEMS } from "./types";
 
 /** Dados fictícios para trabalhar na tela pelo navegador, sem o aplicativo. */
 export function createMock(): Api {
@@ -12,7 +12,7 @@ export function createMock(): Api {
   let songs = [
     song("1", "Maré de setembro", "Os Faróis", 214),
     song("2", "Ensaio de sábado", null, 187),
-    song("3", "Um título bem comprido para conferir como a lista corta o texto quando a janela é pequena", "Banda de Garagem", 305),
+    song("3", "Volta pra casa", "Banda de Garagem", 305),
   ];
   const mixes = new Map<string, Mix>();
   const emptyMix = (): Mix => ({
@@ -92,9 +92,27 @@ export function createMock(): Api {
   if (!location.search.includes("sem-letra")) lyrics.set("1", example());
   if (location.search.includes("sem-musicas")) songs = [];
   let toolsReady = false;
+  const item = (id: number, title: string, artist: string, duration: number, song: string | null = null) => ({ id, title, artist, duration, song });
+  let playlists: Playlist[] = [
+    {
+      id: 2,
+      name: "Repertório de sábado",
+      items: [
+        item(11, "Maré de setembro", "Os Faróis", 214, "1"),
+        item(12, "Volta pra casa", "Banda de Garagem", 305, "3"),
+        item(13, "Última estação", "Os Faróis", 241),
+        item(14, "Céu de chumbo", "Clara e os Ventos", 198),
+        item(15, "Trem das onze e meia", "Banda de Garagem", 187),
+        item(16, "Devagar", "Clara e os Ventos", 263),
+      ],
+    },
+    { id: 1, name: "Aulas de baixo", items: [item(1, "Ensaio de sábado", "", 187, "2")] },
+  ];
   const pause = (milliseconds: number) => new Promise((done) => setTimeout(done, milliseconds));
   const demoJobs: Job[] = [
-    { id: 1, title: "Última estação", status: "running", stage: "Separando as faixas", progress: 0.42, remaining: 380, model: "scnet-xl", error: null },
+    { id: 1, title: "Última estação", status: "running", stage: "Separando as faixas", progress: 0.42, remaining: 380, model: "scnet-xl", error: null, item: { playlist: 2, id: 13 } },
+    { id: 2, title: "Céu de chumbo", status: "queued", stage: "Na fila", progress: 0, remaining: null, model: "scnet-xl", error: null, item: { playlist: 2, id: 14 } },
+    { id: 3, title: "Trem das onze e meia", status: "failed", stage: "Falhou", progress: 0, remaining: null, model: "scnet-xl", error: "esse vídeo não está disponível no seu país", item: { playlist: 2, id: 15 } },
   ];
 
   return {
@@ -169,7 +187,10 @@ export function createMock(): Api {
     },
     saveMix: async (id, next) => void mixes.set(id, next),
     playerState: async () => {
-      if (position() >= duration) playing = false;
+      if (playing && position() >= duration) {
+        rebase(duration);
+        playing = false;
+      }
       return { position: position(), duration, playing, underruns: 0, error: null };
     },
     jobs: async () => demoJobs,
@@ -188,6 +209,15 @@ export function createMock(): Api {
         channel,
         duration: seconds,
       });
+      if (/list=|playlist|album/.test(link)) {
+        const tracks = Array.from({ length: 24 }, (_, index) => ({
+          source: `youtube:${index}`,
+          title: `Música ${index + 1}`,
+          artist: "Artista fictício",
+          duration: 180 + index * 5,
+        }));
+        return { kind: "playlist" as const, name: "Playlist de exemplo", tracks, partial: false };
+      }
       const searched = link.includes("spotify");
       const videos = [
         video("aaaaaaaaaaa", "Artista fictício - Canção de exemplo (Clipe oficial)", "Artista fictício", 214),
@@ -195,12 +225,30 @@ export function createMock(): Api {
         video("ccccccccccc", "Canção de exemplo (Ao vivo)", "Artista fictício", 262),
       ];
       return {
+        kind: "song" as const,
         song: { title: "Canção de exemplo", artist: "Artista fictício", duration: searched ? 213 : null },
         videos: searched ? videos : videos.slice(0, 1),
         searched,
       };
     },
     importVideo: async () => {},
+    playlists: async () => playlists,
+    importPlaylist: async (name, tracks) => {
+      const id = Date.now();
+      playlists = [{ id, name, items: tracks.map((track, index) => ({ ...track, id: id + index + 1, song: null })) }, ...playlists];
+      return id;
+    },
+    resumePlaylist: async () => {},
+    pausePlaylist: async () => {},
+    renamePlaylist: async (id, name) => {
+      playlists = playlists.map((list) => (list.id === id ? { ...list, name } : list));
+    },
+    removePlaylist: async (id) => {
+      playlists = playlists.filter((list) => list.id !== id);
+    },
+    removePlaylistItem: async (id) => {
+      playlists = playlists.map((list) => ({ ...list, items: list.items.filter((item) => item.id !== id) }));
+    },
     improveSong: async () => true,
     cancelJob: async () => {},
     models: async () => models,

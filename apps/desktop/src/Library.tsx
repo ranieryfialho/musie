@@ -1,11 +1,18 @@
 import { Link, Music, Plus, Search, Sparkles, Trash2, X } from "lucide-react";
 import { useState } from "react";
-import type { Job, Model, Song } from "./api";
+import type { Job, Model, Playlist, Song } from "./api";
 import { Menu } from "./controls";
-import { left, time } from "./format";
+import { count, left, time } from "./format";
+import { Playlists } from "./Playlists";
+
+export type Tab = "songs" | "playlists";
 
 interface Props {
   songs: Song[] | null;
+  playlists: Playlist[];
+  tab: Tab;
+  onTab(tab: Tab): void;
+  onPlaylist(id: number): void;
   jobs: Job[];
   /** Todos os modelos necessários estão instalados. */
   ready: boolean;
@@ -32,7 +39,10 @@ const QUALITIES: { model: Model; name: string; hint: string }[] = [
 const plain = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
 export function Library(props: Props) {
-  const { songs, jobs, ready } = props;
+  const { songs, ready, tab } = props;
+  // As músicas de playlists aparecem dentro delas; aqui, só a que está sendo separada.
+  const jobs = props.jobs.filter((job) => !job.item || job.status === "running");
+  const waiting = props.jobs.filter((job) => job.item && job.status === "queued").length;
   const [query, setQuery] = useState("");
   const [removing, setRemoving] = useState<string | null>(null);
   const shown = songs?.filter((song) => plain(`${song.title} ${song.artist ?? ""}`).includes(plain(query)));
@@ -45,8 +55,8 @@ export function Library(props: Props) {
           <Search size={16} aria-hidden />
           <input
             type="search"
-            placeholder="Buscar música ou artista"
-            aria-label="Buscar música ou artista"
+            placeholder={tab === "songs" ? "Buscar música ou artista" : "Buscar playlist"}
+            aria-label="Buscar"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
@@ -95,7 +105,25 @@ export function Library(props: Props) {
         </section>
       )}
 
-      <ul className="songs">
+      <div className="tabs" role="group" aria-label="Mostrar">
+        <button type="button" aria-pressed={tab === "songs"} onClick={() => props.onTab("songs")}>
+          Músicas {!!songs?.length && <span className="muted">{songs.length}</span>}
+        </button>
+        <button type="button" aria-pressed={tab === "playlists"} onClick={() => props.onTab("playlists")}>
+          Playlists {props.playlists.length > 0 && <span className="muted">{props.playlists.length}</span>}
+        </button>
+      </div>
+
+      {tab === "playlists" && (
+        <Playlists
+          playlists={props.playlists.filter((list) => plain(list.name).includes(plain(query)))}
+          empty={props.playlists.length === 0}
+          jobs={props.jobs}
+          onOpen={props.onPlaylist}
+        />
+      )}
+
+      <ul className="songs" hidden={tab !== "songs"}>
         {jobs.map((job) => (
           <li key={`job-${job.id}`} className={`song job ${job.status}`}>
             <span className="cover">
@@ -119,6 +147,7 @@ export function Library(props: Props) {
             </button>
           </li>
         ))}
+        {waiting > 0 && <li className="waiting muted">Mais {count(waiting)} de playlists na fila</li>}
         {shown?.map((song) => (
           <li key={song.id} className="song">
             <button type="button" className="song-open" onClick={() => props.onOpen(song.id)}>
@@ -173,13 +202,13 @@ export function Library(props: Props) {
         ))}
       </ul>
 
-      {songs?.length === 0 && jobs.length === 0 && ready && (
+      {tab === "songs" && songs?.length === 0 && jobs.length === 0 && ready && (
         <div className="empty">
           <h2>Nenhuma música ainda</h2>
           <p>Arraste um arquivo, use “Adicionar” ou cole um link do YouTube ou do Spotify. A separação leva alguns minutos.</p>
         </div>
       )}
-      {!!songs?.length && shown?.length === 0 && <p className="empty">Nada encontrado para “{query}”.</p>}
+      {tab === "songs" && !!songs?.length && shown?.length === 0 && <p className="empty">Nada encontrado para “{query}”.</p>}
     </main>
   );
 }

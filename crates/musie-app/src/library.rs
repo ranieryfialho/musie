@@ -11,7 +11,7 @@ use musie_domain::{
     Stem, StemFormat, Transcriber, TranscriptionRequest, WorkerEvent,
 };
 use musie_model::Package;
-use musie_store::{Song, Store};
+use musie_store::{Item, Playlist, Song, Store};
 
 use crate::separation::{Outcome, analyze, separate, transcribe};
 
@@ -185,6 +185,45 @@ impl Library {
 
     pub fn song_from(&self, source: &str) -> Result<Option<Song>> {
         self.store().song_from(source)
+    }
+
+    pub fn playlists(&self) -> Result<Vec<Playlist>> {
+        self.store().playlists()
+    }
+
+    pub fn add_playlist(&self, name: &str, items: &[Item]) -> Result<i64> {
+        ensure!(!items.is_empty(), "escolha pelo menos uma música");
+        self.store().add_playlist(playlist_name(name)?, items)
+    }
+
+    pub fn rename_playlist(&self, id: i64, name: &str) -> Result<()> {
+        self.store().rename_playlist(id, playlist_name(name)?)
+    }
+
+    /// Com `songs`, apaga também as músicas que não estão em outra playlist.
+    pub fn remove_playlist(&self, id: i64, songs: bool) -> Result<()> {
+        if songs {
+            let exclusive = self.store().exclusive_songs(id)?;
+            for song in exclusive {
+                self.remove(&song)?;
+            }
+        }
+        self.store().remove_playlist(id)
+    }
+
+    /// Itens que ainda não viraram músicas da biblioteca.
+    pub fn pending_items(&self, playlist: i64) -> Result<Vec<Item>> {
+        let mut items = self.store().items(playlist)?;
+        items.retain(|item| item.song.is_none());
+        Ok(items)
+    }
+
+    pub fn set_item_song(&self, item: i64, song: &str) -> Result<()> {
+        self.store().set_item_song(item, song)
+    }
+
+    pub fn remove_item(&self, item: i64) -> Result<()> {
+        self.store().remove_item(item)
     }
 
     /// De onde a música veio: `youtube:ID` ou `file:/caminho`.
@@ -436,6 +475,12 @@ impl Library {
     fn song_dir(&self, id: &str) -> PathBuf {
         self.root.join("songs").join(id)
     }
+}
+
+fn playlist_name(name: &str) -> Result<&str> {
+    let name = name.trim();
+    ensure!(!name.is_empty(), "dê um nome à playlist");
+    Ok(name)
 }
 
 fn disk_usage(path: &Path) -> io::Result<u64> {

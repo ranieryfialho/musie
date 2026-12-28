@@ -11,9 +11,9 @@ use jobs::{Input, Job, Jobs};
 use musie_app::{ExportOptions, Library, Tools};
 use musie_domain::{Analysis, Language, Lyrics, Mix, Model, Transcriber};
 use musie_engine::{Player, PlayerState};
-use musie_import::{Link, Resolution, TOOLS_BYTES, Toolbox, resolve};
+use musie_import::{Found, Link, TOOLS_BYTES, Toolbox, Track, resolve};
 use musie_model::Package;
-use musie_store::Song;
+use musie_store::{Item, Playlist, Song};
 use serde::Serialize;
 use tauri::ipc::Response;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
@@ -241,7 +241,7 @@ fn install_link_tools(handle: AppHandle, app: State<'_, App>) -> Answer<()> {
 }
 
 #[tauri::command(async)]
-fn resolve_link(app: State<'_, App>, link: String) -> Answer<Resolution> {
+fn resolve_link(app: State<'_, App>, link: String) -> Answer<Found> {
     Link::parse(&link)
         .and_then(|link| resolve(&link, &app.links))
         .map_err(text)
@@ -257,6 +257,66 @@ fn import_video(
 ) {
     app.jobs
         .add(vec![Input::Video { id, title, artist }], model);
+}
+
+#[tauri::command(async)]
+fn playlists(app: State<'_, App>) -> Answer<Vec<Playlist>> {
+    app.library.playlists().map_err(text)
+}
+
+/// Cria a playlist e põe as músicas na fila. Devolve o identificador.
+#[tauri::command(async)]
+fn import_playlist(
+    app: State<'_, App>,
+    name: String,
+    tracks: Vec<Track>,
+    model: Model,
+) -> Answer<i64> {
+    let items: Vec<_> = tracks
+        .into_iter()
+        .map(|track| Item {
+            id: 0,
+            source: track.source,
+            title: track.title,
+            artist: track.artist,
+            duration: track.duration,
+            song: None,
+        })
+        .collect();
+    let id = app.library.add_playlist(&name, &items).map_err(text)?;
+    resume_playlist(app, id, model)?;
+    Ok(id)
+}
+
+/// Separa as músicas que faltam em uma playlist.
+#[tauri::command(async)]
+fn resume_playlist(app: State<'_, App>, id: i64, model: Model) -> Answer<()> {
+    let items = app.library.pending_items(id).map_err(text)?;
+    app.jobs.add_items(id, items, model);
+    Ok(())
+}
+
+/// Tira da fila as músicas de uma playlist. As que faltam podem ser retomadas depois.
+#[tauri::command(async)]
+fn pause_playlist(app: State<'_, App>, id: i64) {
+    app.jobs.cancel_items(|slot| slot.playlist == id);
+}
+
+#[tauri::command(async)]
+fn rename_playlist(app: State<'_, App>, id: i64, name: String) -> Answer<()> {
+    app.library.rename_playlist(id, &name).map_err(text)
+}
+
+#[tauri::command(async)]
+fn remove_playlist(app: State<'_, App>, id: i64, songs: bool) -> Answer<()> {
+    app.jobs.cancel_items(|slot| slot.playlist == id);
+    app.library.remove_playlist(id, songs).map_err(text)
+}
+
+#[tauri::command(async)]
+fn remove_playlist_item(app: State<'_, App>, id: i64) -> Answer<()> {
+    app.jobs.cancel_items(|slot| slot.id == id);
+    app.library.remove_item(id).map_err(text)
 }
 
 /// Refaz as faixas com o melhor modelo. Devolve `false` se o áudio original não está
@@ -495,6 +555,13 @@ fn main() {
             install_link_tools,
             resolve_link,
             import_video,
+            playlists,
+            import_playlist,
+            resume_playlist,
+            pause_playlist,
+            rename_playlist,
+            remove_playlist,
+            remove_playlist_item,
             improve_song,
             cancel_job,
             models,

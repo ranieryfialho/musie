@@ -9,7 +9,9 @@ Separador de faixas para músicos, em Rust. Tudo roda no seu computador, sem ser
 ![Player com faixas, letra e acordes](docs/player.png)
 
 - Separa a música em voz, bateria, baixo e outros, em qualidade rápida ou alta
-- Importa arquivos ou links do YouTube e do Spotify
+- Importa arquivos ou links do YouTube e do Spotify, inclusive playlists e álbuns
+- Playlists com o nome que você escolher, que tocam em sequência
+- A música continua tocando enquanto você usa as outras telas
 - Usa a placa de vídeo quando ela for mais rápida, e o processador nos outros casos
 - Mixer com volume, lado, mudo e solo por faixa
 - Efeitos por faixa: equalizador, compressor, eco e reverberação
@@ -21,9 +23,13 @@ Separador de faixas para músicos, em Rust. Tudo roda no seu computador, sem ser
 - Exporta uma faixa ou a mixagem em MP3 ou WAV
 - Tela que mostra o tamanho de tudo o que foi baixado e permite excluir e baixar de novo
 
-| Biblioteca | Efeitos | Downloads |
-|---|---|---|
-| ![Biblioteca](docs/biblioteca.png) | ![Efeitos por faixa](docs/efeitos.png) | ![Downloads](docs/downloads.png) |
+| Biblioteca | Playlist |
+|---|---|
+| ![Biblioteca](docs/biblioteca.png) | ![Playlist](docs/playlist.png) |
+
+| Efeitos | Downloads |
+|---|---|
+| ![Efeitos por faixa](docs/efeitos.png) | ![Downloads](docs/downloads.png) |
 
 As músicas das imagens são fictícias.
 
@@ -120,12 +126,16 @@ O resultado é melhor com uma voz solista em destaque. Corais e vozes sobreposta
 
 ## Links
 
-Cole o link de uma música na biblioteca. Na primeira vez, o aplicativo baixa o
+Cole o link de uma música, playlist ou álbum na biblioteca. Na primeira vez, o aplicativo baixa o
 [yt-dlp](https://github.com/yt-dlp/yt-dlp) e o [Deno](https://deno.com) das páginas oficiais (cerca de 85 MB)
 para `~/.local/share/musie/tools` e depois mantém o yt-dlp atualizado.
 
 O áudio sempre vem do YouTube. Um link do Spotify só identifica a música: o musie mostra as gravações
-encontradas e você escolhe a certa. Playlists e álbuns ainda não são aceitos.
+encontradas e você escolhe a certa.
+
+Em uma playlist, você dá o nome, marca as músicas que quer e vê o espaço estimado antes de começar. As músicas são separadas
+uma por vez; dá para pausar, fechar o aplicativo e continuar depois. Em listas do Spotify, a gravação do YouTube é escolhida
+automaticamente, então vale conferir. O limite é de 200 músicas por lista do YouTube e 100 do Spotify.
 
 Baixar vídeos contraria os termos de uso do YouTube. Use com músicas que você tem direito de copiar.
 

@@ -3,7 +3,14 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use musie_import::{Downloaded, Link, Toolbox, resolve};
+use musie_import::{Downloaded, Found, Link, Resolution, Toolbox, resolve};
+
+fn song(link: &Link, tools: &Toolbox) -> Resolution {
+    match resolve(link, tools).unwrap() {
+        Found::Song(song) => song,
+        Found::Playlist(_) => panic!("deveria ser uma música"),
+    }
+}
 
 #[test]
 #[ignore = "usa a internet"]
@@ -16,16 +23,34 @@ fn installs_resolves_and_downloads() {
     assert!(tools.ready());
 
     let link = Link::parse("https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC").unwrap();
-    let found = resolve(&link, &tools).unwrap();
+    let found = song(&link, &tools);
     println!("{found:#?}");
     let expected = found.song.duration.unwrap();
     assert!((found.videos[0].duration.unwrap() - expected).abs() < 5.0);
+
+    // Curtas da Blender Foundation e um álbum.
+    for link in [
+        "https://www.youtube.com/playlist?list=PL6B3937A5D230E335",
+        "https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy",
+    ] {
+        let Found::Playlist(list) = resolve(&Link::parse(link).unwrap(), &tools).unwrap() else {
+            panic!("deveria ser uma playlist");
+        };
+        println!(
+            "{}: {} músicas, {:?}",
+            list.name,
+            list.tracks.len(),
+            list.tracks[0]
+        );
+        assert!(list.tracks.len() > 10);
+        assert!(list.tracks.iter().all(|track| track.duration.is_some()));
+    }
 
     assert!(resolve(&Link::YouTube("aaaaaaaaaaa".into()), &tools).is_err());
 
     // Curta da Blender Foundation, com licença Creative Commons.
     let link = Link::parse("https://youtu.be/SkVqJ1SGeL0").unwrap();
-    let video = resolve(&link, &tools).unwrap().videos.remove(0);
+    let video = song(&link, &tools).videos.remove(0);
     println!("{video:?}");
     let cancelled = AtomicBool::new(false);
     let result = tools.download(&video.id, &root, &cancelled, |_| {

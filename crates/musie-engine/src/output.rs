@@ -89,11 +89,14 @@ impl Device {
         lost: Arc<AtomicBool>,
     ) -> Result<cpal::Stream> {
         let channels = config.channels as usize;
+        let rate = config.sample_rate;
         let stream = self.device.build_output_stream(
             config,
-            move |data: &mut [T], _| {
+            move |data: &mut [T], info| {
                 data.fill(T::EQUILIBRIUM);
-                feed.fill(data.len() / channels, |index, frame| {
+                let times = info.timestamp();
+                let delay = times.playback.duration_since(times.callback);
+                feed.play(data.len() / channels, delay, rate, |index, frame| {
                     let target = &mut data[index * channels..][..channels];
                     if let [mono] = target {
                         *mono = T::from_sample((frame[0] + frame[1]) / 2.0);

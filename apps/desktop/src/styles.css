@@ -237,11 +237,12 @@ progress::-webkit-progress-value { background: var(--accent); }
 .chords { position: relative; height: 74px; margin: 10px 12px 0 18px; overflow: hidden; border-radius: 10px; background: var(--panel); }
 .chord-strip { position: absolute; left: 50%; top: 0; bottom: 0; display: flex; will-change: transform; }
 .bar { display: flex; flex: none; border-left: 1.5px solid #555; margin-left: -1.5px; }
-.bar button { flex: none; width: var(--beat); padding: 0; overflow: visible; font-size: 17px; font-weight: 600; text-align: left; text-indent: 7px; white-space: nowrap; color: #bdbdbd; }
+.bar button { position: relative; flex: none; width: var(--beat); padding: 0; overflow: visible; font-size: 17px; font-weight: 600; text-align: left; text-indent: 7px; white-space: nowrap; color: #bdbdbd; }
 .bar button:hover { background: var(--raised); }
 .bar button[aria-current] { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .bar i { display: block; width: 4px; height: 4px; margin-left: 26px; border-radius: 50%; background: #555; }
 .bar button[aria-current] i { background: var(--accent); }
+.bar button span { position: absolute; left: 50%; top: 50%; font-size: 14px; text-indent: 0; transform: translateY(-50%); }
 .chord-marker { position: absolute; top: 0; bottom: 0; left: 50%; width: 1.5px; background: #fff; pointer-events: none; }
 .transport { display: grid; grid-template-columns: 1fr minmax(260px, 340px) 1fr; align-items: center; gap: 16px; padding: 12px 24px 20px; }
 .transport-center { grid-column: 2; }

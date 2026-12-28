@@ -73,7 +73,7 @@ fn open_song(app: State<'_, App>, id: String) -> Answer<OpenedSong> {
         let mut current = app.current.lock().unwrap_or_else(PoisonError::into_inner);
         app.player.open(&app.library.stems(&id), mix.clone())?;
         if let Some(analysis) = &analysis {
-            app.player.set_beats(analysis.beats.clone());
+            app.player.set_beats(analysis.pulse().to_vec());
         }
         *current = Some(id);
         Ok(OpenedSong {
@@ -100,7 +100,7 @@ fn analyze_song(app: State<'_, App>, id: String) -> Answer<Analysis> {
     // O usuário pode ter aberto outra música enquanto isso.
     let current = app.current.lock().unwrap_or_else(PoisonError::into_inner);
     if current.as_ref() == Some(&id) {
-        app.player.set_beats(analysis.beats.clone());
+        app.player.set_beats(analysis.pulse().to_vec());
     }
     Ok(analysis)
 }
@@ -484,7 +484,7 @@ fn export_song(
     let analysis = app.library.analysis(&id).map_err(text)?;
     musie_app::export(
         &app.library.stems(&id),
-        analysis.unwrap_or_default().beats,
+        analysis.unwrap_or_default().pulse().to_vec(),
         &mix,
         &options,
         &target,

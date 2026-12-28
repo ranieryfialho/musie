@@ -1,5 +1,7 @@
 import {
   ArrowLeft,
+  ArrowLeftToLine,
+  ArrowRightToLine,
   Download,
   FastForward,
   Gauge,
@@ -225,6 +227,7 @@ export function Player({ id, mini, splitting, autoplay, onPrevious, onNext, onBa
     (playing ? api.pause() : api.play()).catch(onError);
   }, [playing, onError]);
 
+  const looping = Boolean(mix?.region);
   useEffect(() => {
     if (mini) return;
     const keys = (event: KeyboardEvent) => {
@@ -234,17 +237,22 @@ export function Player({ id, mini, splitting, autoplay, onPrevious, onNext, onBa
       if (event.code === "Space") toggle();
       else if (event.code === "ArrowLeft" && !slider) seek(position.current - SKIP);
       else if (event.code === "ArrowRight" && !slider) seek(position.current + SKIP);
+      else if (event.code === "Home" && !slider) seek(0);
+      else if (event.code === "End" && !slider && !looping) seek(duration);
       else return;
       event.preventDefault();
     };
     window.addEventListener("keydown", keys);
     return () => window.removeEventListener("keydown", keys);
-  }, [mini, toggle, seek]);
+  }, [mini, toggle, seek, duration, looping]);
 
   useEffect(() => localStorage.setItem("acordes", showChords ? "sim" : "não"), [showChords]);
   const semitones = mix?.semitones ?? 0;
   const names = useMemo(() => naming(analysis?.key ?? null, semitones), [analysis, semitones]);
-  const chords = useMemo(() => analysis?.beats.map((beat) => names.chord(beat.chord)) ?? [], [analysis, names]);
+  const chords = useMemo(
+    () => analysis?.beats.flatMap((beat) => [names.chord(beat.chord), names.chord(beat.offbeat)]) ?? [],
+    [analysis, names],
+  );
 
   const elapsed = (
     <div className="progress-row">
@@ -352,7 +360,9 @@ export function Player({ id, mini, splitting, autoplay, onPrevious, onNext, onBa
       metronome: { ...SILENT_METRONOME, rate: current.metronome.rate },
     }));
   const beats = analysis?.beats ?? [];
-  const hasBeats = beats.length > 1;
+  const hasChords = beats.length > 1;
+  /** Sem andamento reconhecido, as batidas são só divisões da faixa de acordes. */
+  const hasBeats = hasChords && bpm !== null;
 
   return (
     <main className="player">
@@ -562,7 +572,7 @@ export function Player({ id, mini, splitting, autoplay, onPrevious, onNext, onBa
         )}
       </div>
 
-      {showChords && hasBeats && (
+      {showChords && hasChords && (
         <Chords beats={beats} names={chords} follow={followChords} position={position} onSeek={seek} />
       )}
 
@@ -586,6 +596,9 @@ export function Player({ id, mini, splitting, autoplay, onPrevious, onNext, onBa
                 onChange={(master) => change((current) => ({ ...current, master }))}
               />
             </Menu>
+            <button type="button" className="icon-button bright" title="Ir para o começo" onClick={() => seek(0)}>
+              <ArrowLeftToLine size={20} />
+            </button>
             <button
               type="button"
               className="icon-button bright"
@@ -604,6 +617,15 @@ export function Player({ id, mini, splitting, autoplay, onPrevious, onNext, onBa
               onClick={() => seek(position.current + SKIP)}
             >
               <FastForward size={21} fill="currentColor" />
+            </button>
+            <button
+              type="button"
+              className="icon-button bright"
+              title={looping ? "Desligue a repetição para ir ao fim" : "Ir para o fim"}
+              disabled={looping}
+              onClick={() => seek(duration)}
+            >
+              <ArrowRightToLine size={20} />
             </button>
             <button
               type="button"
@@ -645,10 +667,10 @@ export function Player({ id, mini, splitting, autoplay, onPrevious, onNext, onBa
           </button>
           <button
             type="button"
-            className={`pill ${showChords && hasBeats ? "changed" : ""}`}
-            disabled={!hasBeats}
-            aria-pressed={showChords && hasBeats}
-            title={hasBeats ? "Mostrar os acordes" : analysis ? "Acordes não reconhecidos" : "Reconhecendo os acordes"}
+            className={`pill ${showChords && hasChords ? "changed" : ""}`}
+            disabled={!hasChords}
+            aria-pressed={showChords && hasChords}
+            title={hasChords ? "Mostrar os acordes" : analysis ? "Acordes não reconhecidos" : "Reconhecendo os acordes"}
             onClick={() => setShowChords(!showChords)}
           >
             <KeyboardMusic size={18} aria-hidden /> Acordes

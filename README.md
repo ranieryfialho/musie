@@ -141,7 +141,8 @@ e [BTC](https://github.com/jayg996/BTC-ISMIR19), têm licença MIT; as licenças
 `crates/musie-model/LICENSES`.
 
 O reconhecimento erra às vezes: trechos sem ritmo marcado, inversões e acordes com muitas notas são os casos mais
-difíceis. Os acordes não informam o baixo (`C/E` aparece como `C`).
+difíceis. Os acordes não informam o baixo (`C/E` aparece como `C`), e acordes de passagem
+muito curtos podem faltar.
 
 ## Letra
 

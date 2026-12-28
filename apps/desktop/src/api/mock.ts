@@ -38,7 +38,7 @@ export function createMock(): Api {
       const position = index - 2;
       const chord = progression[Math.floor(position / 4) % 4] ?? null;
       const passing = position % 16 === 15 ? ({ root: 0, quality: "dominant7" } as const) : chord;
-      return { time: 0.6 + index * interval, downbeat: position >= 0 && position % 4 === 0, chord: passing };
+      return { time: 0.6 + index * interval, downbeat: position >= 0 && position % 4 === 0, chord, offbeat: passing };
     });
     return { bpm: 112, key: { tonic: 5, minor: false }, beats };
   };

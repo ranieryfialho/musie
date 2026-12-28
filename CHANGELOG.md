@@ -15,6 +15,15 @@ O GitHub usa a seção de cada versão como texto da página de download.
 - Versão para macOS, ainda experimental
 - O aplicativo avisa quando há versão nova e se atualiza no Windows, no macOS e no Linux instalado pelo `.deb`
 - Botão "Efeitos" visível no player
+- Botões para ir ao começo e ao fim da música, também nas teclas Home e End
+
+**Acordes e metrônomo**
+
+- As batidas são contadas do mesmo jeito na música toda. Antes, algumas músicas alternavam entre o andamento certo e o
+  dobro ou a metade dele, e os acordes saíam do lugar
+- O acorde pode mudar também no meio da batida, e a introdução e o final passam a ter acordes
+- A faixa de acordes desconta o atraso da saída de som, para o acorde mudar junto com o que se ouve
+- Músicas já separadas são reconhecidas de novo na primeira vez que você abrir
 
 **Bom saber**
 

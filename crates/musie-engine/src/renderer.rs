@@ -497,6 +497,7 @@ mod tests {
                 time: f64::from(i),
                 downbeat: i == 3,
                 chord: None,
+                offbeat: None,
             })
             .collect();
         for speed in [0.5, 0.8, 1.0, 1.25] {

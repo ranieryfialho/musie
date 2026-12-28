@@ -1,12 +1,12 @@
-//! Transforma a saída do modelo em um acorde por batida e no tom da música.
+//! Transforma a saída do modelo em dois acordes por batida e no tom da música.
 
 use musie_domain::{Chord, Key, Quality};
 
 /// Rótulos do modelo: 12 fundamentais × 14 tipos, "outro" e "sem acorde".
 pub const LABELS: usize = 12 * Quality::ALL.len() + 2;
 
-/// Resistência a trocar de acorde, para ignorar notas de passagem.
-const CHANGE: f32 = 4.0;
+/// Resistência a trocar de acorde na batida e no meio dela, para ignorar notas de passagem.
+const CHANGE: [f32; 2] = [3.0, 5.0];
 
 fn chord(label: usize) -> Option<Chord> {
     let quality = Quality::ALL[label % Quality::ALL.len()];
@@ -14,29 +14,37 @@ fn chord(label: usize) -> Option<Chord> {
     (root < 12).then_some(Chord { root, quality })
 }
 
-/// Um acorde para cada intervalo `[início, fim)`, em quadros. `scores` traz
-/// `LABELS` log-probabilidades por quadro.
-pub fn chords(scores: &[f32], spans: &[(usize, usize)]) -> Vec<Option<Chord>> {
+/// Se o quadro parece ter um acorde.
+pub fn sounds(scores: &[f32; LABELS]) -> bool {
+    chord(strongest(scores)).is_some()
+}
+
+/// Um acorde para cada intervalo entre dois limites, em quadros; os limites alternam entre
+/// a batida e o meio dela. `scores` traz `LABELS` log-probabilidades por quadro.
+pub fn chords(scores: &[f32], limits: &[f64]) -> Vec<Option<Chord>> {
+    let frames = scores.as_chunks::<LABELS>().0;
     let mut totals = vec![0.0f32; LABELS];
-    let mut history = Vec::with_capacity(spans.len());
-    for (start, end) in spans {
+    let mut history = Vec::with_capacity(limits.len());
+    for (index, span) in limits.windows(2).enumerate() {
         let best = strongest(&totals);
-        let change = totals[best] - CHANGE;
+        let change = totals[best] - CHANGE[index % 2];
         let mut from: Vec<usize> = (0..LABELS).collect();
         for (total, from) in totals.iter_mut().zip(&mut from) {
             if *total < change {
                 (*total, *from) = (change, best);
             }
         }
-        for frame in scores
-            .as_chunks::<LABELS>()
-            .0
-            .iter()
-            .take(*end)
-            .skip(*start)
-        {
+        // O quadro é centrado no seu instante e conta só pela parte dentro do intervalo.
+        let (start, end) = (span[0], span[1]);
+        let first = (start + 0.5).max(0.0) as usize;
+        for (number, frame) in frames.iter().enumerate().skip(first) {
+            let center = number as f64;
+            let inside = (end.min(center + 0.5) - start.max(center - 0.5)) as f32;
+            if inside <= 0.0 {
+                break;
+            }
             for (total, score) in totals.iter_mut().zip(frame) {
-                *total += score;
+                *total += score * inside;
             }
         }
         history.push(from);
@@ -155,12 +163,27 @@ mod tests {
         // Um quadro isolado aponta outro acorde.
         scores[7 * LABELS + maj(0)] = -2.0;
         scores[7 * LABELS + maj(9)] = -0.2;
-        let spans: Vec<_> = (0..8).map(|i| (i * 5, i * 5 + 5)).collect();
-        let roots: Vec<_> = chords(&scores, &spans)
+        let limits: Vec<_> = (0..9).map(|i| f64::from(i) * 5.0 - 0.5).collect();
+        let roots: Vec<_> = chords(&scores, &limits)
             .into_iter()
             .map(|chord| chord.unwrap().root)
             .collect();
         assert_eq!(roots, [0, 0, 0, 0, 7, 7, 7, 7]);
+    }
+
+    #[test]
+    fn a_chord_may_start_between_beats() {
+        let mut scores = vec![-6.0; LABELS * 40];
+        for frame in 0..40 {
+            let root = if frame < 15 { 0 } else { 7 };
+            scores[frame * LABELS + root * 14 + 1] = -0.1;
+        }
+        let limits: Vec<_> = (0..9).map(|i| f64::from(i) * 5.0 - 0.5).collect();
+        let roots: Vec<_> = chords(&scores, &limits)
+            .into_iter()
+            .map(|chord| chord.unwrap().root)
+            .collect();
+        assert_eq!(roots, [0, 0, 0, 7, 7, 7, 7, 7]);
     }
 
     #[test]

@@ -135,6 +135,7 @@ mod tests {
             time: *time,
             downbeat: false,
             chord: None,
+            offbeat: None,
         };
         metronome.set_beats(times.iter().map(beat).collect());
         metronome

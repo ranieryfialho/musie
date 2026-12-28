@@ -12,7 +12,7 @@ use rubato::audioadapter_buffers::direct::InterleavedSlice;
 use rubato::{Fft, FixedSync, Resampler};
 use serde::Serialize;
 
-use crate::feed::{Feed, Link};
+use crate::feed::{Feed, Link, delay_frames};
 use crate::output::Device;
 use crate::renderer::Renderer;
 
@@ -137,13 +137,8 @@ impl Player {
 
     pub fn state(&self) -> PlayerState {
         let clock = lock(&self.clock);
-        let frame = self
-            .link
-            .read
-            .load(Ordering::Acquire)
-            .max(self.link.discard_until.load(Ordering::Acquire));
         PlayerState {
-            position: clock.position(frame),
+            position: clock.position(self.link.audible()),
             duration: clock.duration,
             playing: self.link.playing.load(Ordering::Acquire),
             underruns: self.link.underruns.load(Ordering::Relaxed),
@@ -429,7 +424,9 @@ impl Engine {
                     position: marker_position,
                     rate: renderer.speed() / f64::from(self.rate),
                 });
+                // A tela ainda mostra quadros lidos que não saíram da placa.
                 let heard = self.link.read.load(Ordering::Acquire);
+                let heard = heard.saturating_sub(delay_frames(self.rate));
                 while clock
                     .markers
                     .get(1)

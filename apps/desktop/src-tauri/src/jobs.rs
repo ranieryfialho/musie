@@ -310,9 +310,7 @@ fn separation(start: f64, report: Report) -> impl FnMut(&WorkerEvent) {
                 ("Separando as faixas", 0.05 + 0.9 * share)
             }
             WorkerEvent::Writing => ("Salvando", 0.96),
-            WorkerEvent::Finished { .. }
-            | WorkerEvent::Analyzed { .. }
-            | WorkerEvent::Failed { .. } => return,
+            _ => return,
         };
         report(stage, start + progress * (1.0 - start), remaining);
     }

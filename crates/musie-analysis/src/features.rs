@@ -26,7 +26,7 @@ pub fn mel(audio: &[f32]) -> Result<Vec<f32>> {
     let window: Vec<f32> = (0..MEL_WINDOW)
         .map(|i| 0.5 - 0.5 * (TAU * i as f32 / MEL_WINDOW as f32).cos())
         .collect();
-    let filters = mel_filters();
+    let filters = mel_filters(MEL_BANDS, MEL_WINDOW, RATE, 30.0, 11_000.0, false);
     let scale = (MEL_WINDOW as f32).sqrt().recip();
     let (mut frame, mut bins) = (fft.make_input_vec(), fft.make_output_vec());
     let mut output = Vec::new();
@@ -48,6 +48,43 @@ pub fn mel(audio: &[f32]) -> Result<Vec<f32>> {
     Ok(output)
 }
 
+/// Espectrograma mel de um trecho de fala de até 30 s, completado com silêncio e com
+/// uma linha por banda, como o Whisper espera.
+pub fn speech_mel(audio: &[f32], bands: usize) -> Result<Vec<f32>> {
+    const WINDOW: usize = 400;
+    const HOP: usize = 160;
+    const FRAMES: usize = 3000;
+    let rate = crate::lyrics::RATE;
+    let fft = RealFftPlanner::new().plan_fft_forward(WINDOW);
+    let window: Vec<f32> = (0..WINDOW)
+        .map(|i| 0.5 - 0.5 * (TAU * i as f32 / WINDOW as f32).cos())
+        .collect();
+    let filters = mel_filters(bands, WINDOW, rate, 0.0, rate as f64 / 2.0, true);
+    let (mut frame, mut bins) = (fft.make_input_vec(), fft.make_output_vec());
+    let mut output = vec![0.0f32; bands * FRAMES];
+    for index in 0..FRAMES {
+        for (i, value) in frame.iter_mut().enumerate() {
+            let position = (index * HOP + i) as isize - (WINDOW / 2) as isize;
+            let sample = audio.get(position.unsigned_abs()).copied().unwrap_or(0.0);
+            *value = sample * window[i];
+        }
+        fft.process(&mut frame, &mut bins)?;
+        for (band, (first, weights)) in filters.iter().enumerate() {
+            let energy: f32 = weights
+                .iter()
+                .zip(&bins[*first..])
+                .map(|(weight, bin)| weight * bin.norm_sqr())
+                .sum();
+            output[band * FRAMES + index] = energy.max(1e-10).log10();
+        }
+    }
+    let floor = output.iter().copied().fold(f32::MIN, f32::max) - 8.0;
+    for value in &mut output {
+        *value = (value.max(floor) + 4.0) / 4.0;
+    }
+    Ok(output)
+}
+
 /// Fora dos limites, o áudio é espelhado.
 fn reflected(audio: &[f32], position: isize) -> f32 {
     let last = audio.len() as isize - 1;
@@ -65,7 +102,14 @@ fn reflected(audio: &[f32], position: isize) -> f32 {
 }
 
 /// Filtros triangulares na escala mel de Slaney: primeira raia e pesos.
-fn mel_filters() -> Vec<(usize, Vec<f32>)> {
+fn mel_filters(
+    bands: usize,
+    window: usize,
+    rate: usize,
+    lowest: f64,
+    highest: f64,
+    equal_area: bool,
+) -> Vec<(usize, Vec<f32>)> {
     let step = 6.4f64.ln() / 27.0;
     let to_mel = |hz: f64| {
         if hz < 1000.0 {
@@ -81,19 +125,24 @@ fn mel_filters() -> Vec<(usize, Vec<f32>)> {
             1000.0 * (step * (mel - 15.0)).exp()
         }
     };
-    let (low, high) = (to_mel(30.0), to_mel(11_000.0));
-    let edges: Vec<f64> = (0..MEL_BANDS + 2)
-        .map(|i| to_hz(low + (high - low) * i as f64 / (MEL_BANDS + 1) as f64))
+    let (low, high) = (to_mel(lowest), to_mel(highest));
+    let edges: Vec<f64> = (0..bands + 2)
+        .map(|i| to_hz(low + (high - low) * i as f64 / (bands + 1) as f64))
         .collect();
     edges
         .windows(3)
         .map(|edge| {
-            let weights: Vec<f32> = (0..=MEL_WINDOW / 2)
+            let scale = if equal_area {
+                2.0 / (edge[2] - edge[0])
+            } else {
+                1.0
+            };
+            let weights: Vec<f32> = (0..=window / 2)
                 .map(|bin| {
-                    let hz = bin as f64 * RATE as f64 / MEL_WINDOW as f64;
+                    let hz = bin as f64 * rate as f64 / window as f64;
                     let rising = (hz - edge[0]) / (edge[1] - edge[0]);
                     let falling = (edge[2] - hz) / (edge[2] - edge[1]);
-                    rising.min(falling).max(0.0) as f32
+                    (rising.min(falling).max(0.0) * scale) as f32
                 })
                 .collect();
             trimmed(&weights, |weight| *weight > 0.0)

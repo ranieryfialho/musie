@@ -128,9 +128,7 @@ fn show(event: &WorkerEvent, interactive: bool) {
             format!("Separando... {}%", completed * 100 / total)
         }
         WorkerEvent::Writing => "Gravando as faixas...".to_owned(),
-        WorkerEvent::Finished { .. }
-        | WorkerEvent::Analyzed { .. }
-        | WorkerEvent::Failed { .. } => return,
+        _ => return,
     };
     if interactive {
         eprint!("\r\x1b[K{text}");

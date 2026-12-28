@@ -17,6 +17,7 @@ import { type CSSProperties, type PointerEvent, useCallback, useEffect, useMemo,
 import {
   type Analysis,
   type ClickRate,
+  type Lyrics as Words,
   type Metronome,
   type Mix,
   type Region,
@@ -27,6 +28,7 @@ import {
   api,
 } from "./api";
 import { Chords } from "./Chords";
+import { Lyrics } from "./Lyrics";
 import { Menu, PanKnob, Slider, StepPanel } from "./controls";
 import { ExportDialog } from "./ExportDialog";
 import { STEM_NAMES, clamp, message, naming, signed, speedLabel, time } from "./format";
@@ -54,6 +56,8 @@ export function Player({ id, onBack, onError }: Props) {
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
   const [showChords, setShowChords] = useState(() => localStorage.getItem("acordes") === "sim");
+  const [lyrics, setLyrics] = useState<Words | null>(null);
+  const [showLyrics, setShowLyrics] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [exporting, setExporting] = useState<Stem | "mix" | null>(null);
 
@@ -65,6 +69,8 @@ export function Player({ id, onBack, onError }: Props) {
         setSong(opened.song);
         setMix(opened.mix);
         setPeaks(data);
+        setLyrics(opened.lyrics);
+        setShowLyrics(opened.lyrics !== null && localStorage.getItem("letra") === "sim");
         if (opened.analysis) return setAnalysis(opened.analysis);
         api.analyzeSong(id).then(
           (result) => active && setAnalysis(result),
@@ -124,9 +130,11 @@ export function Player({ id, onBack, onError }: Props) {
   const progress = useRef<HTMLInputElement>(null);
   const position = useRef(0);
   const followChords = useRef<((seconds: number) => void) | null>(null);
+  const followLyrics = useRef<((seconds: number) => void) | null>(null);
   const show = useCallback((seconds: number, duration: number) => {
     position.current = seconds;
     followChords.current?.(seconds);
+    followLyrics.current?.(seconds);
     timeline.current?.style.setProperty("--played", String(duration ? seconds / duration : 0));
     if (progress.current) {
       progress.current.value = String(seconds);
@@ -181,6 +189,7 @@ export function Player({ id, onBack, onError }: Props) {
   useEffect(() => {
     const keys = (event: KeyboardEvent) => {
       if (document.querySelector("dialog[open]") || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.target instanceof Element && event.target.matches("textarea, select, input:not([type=range])")) return;
       const slider = event.target instanceof Element && event.target.matches("input, [role=slider]");
       if (event.code === "Space") toggle();
       else if (event.code === "ArrowLeft" && !slider) seek(position.current - SKIP);
@@ -318,92 +327,104 @@ export function Player({ id, onBack, onError }: Props) {
         </button>
       </header>
 
-      <div className="tracks" ref={timeline}>
-        <Ruler duration={duration} region={mix.region} onRegion={setRegion} onSeek={seek} />
-        {mix.tracks.map((track, order) => {
-          const name = STEM_NAMES[track.stem];
-          const index = STEMS.indexOf(track.stem);
-          const silent = track.muted || (anySolo && !track.solo);
-          return (
-            <section
-              key={track.stem}
-              className={`track ${silent ? "silent" : ""}`}
-              style={{ "--stem": `var(--lane-${order + 1})`, "--row": order + 2 } as CSSProperties}
-              aria-label={name}
-            >
-              <Strip name={name} track={track} onChange={(values) => setTrack(track.stem, values)} />
-              <Lane duration={duration} onSeek={seek}>
-                <Waveform peaks={peaks.subarray(index * slice, (index + 1) * slice)} />
-              </Lane>
-            </section>
-          );
-        })}
-        <section
-          className={`track ${mix.metronome.muted || (anySolo && !mix.metronome.solo) ? "silent" : ""}`}
-          style={{ "--stem": "#a9a9a9", "--row": STEMS.length + 2 } as CSSProperties}
-          aria-label="Metrônomo"
-        >
-          <Strip name="Metrônomo" track={mix.metronome} onChange={setMetronome} />
-          <Lane duration={duration} onSeek={seek}>
-            {hasBeats ? (
-              <>
-                <svg className="beats" viewBox={`0 0 ${duration} 1`} preserveAspectRatio="none" aria-hidden>
-                  <path d={beats.map((beat) => (beat.downbeat ? `M${beat.time} .2V.8` : `M${beat.time} .38V.62`)).join("")} />
-                </svg>
-                <div
-                  className="rates"
-                  role="group"
-                  aria-label="Cliques por batida"
-                  onPointerDown={(event) => event.stopPropagation()}
-                >
-                  {RATES.map(([rate, label]) => (
-                    <button
-                      key={rate}
-                      type="button"
-                      aria-pressed={mix.metronome.rate === rate}
-                      onClick={() => setMetronome({ rate })}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              </>
-            ) : (
-              <p className="lane-note" role="status">
-                {analysisError
-                  ? `Não foi possível reconhecer as batidas: ${analysisError}`
-                  : analysis
-                    ? "Nenhuma batida regular nesta música"
-                    : "Reconhecendo batidas e acordes…"}
-              </p>
+      <div className="stage">
+        <div className="tracks" ref={timeline}>
+          <Ruler duration={duration} region={mix.region} onRegion={setRegion} onSeek={seek} />
+          {mix.tracks.map((track, order) => {
+            const name = STEM_NAMES[track.stem];
+            const index = STEMS.indexOf(track.stem);
+            const silent = track.muted || (anySolo && !track.solo);
+            return (
+              <section
+                key={track.stem}
+                className={`track ${silent ? "silent" : ""}`}
+                style={{ "--stem": `var(--lane-${order + 1})`, "--row": order + 2 } as CSSProperties}
+                aria-label={name}
+              >
+                <Strip name={name} track={track} onChange={(values) => setTrack(track.stem, values)} />
+                <Lane duration={duration} onSeek={seek}>
+                  <Waveform peaks={peaks.subarray(index * slice, (index + 1) * slice)} />
+                </Lane>
+              </section>
+            );
+          })}
+          <section
+            className={`track ${mix.metronome.muted || (anySolo && !mix.metronome.solo) ? "silent" : ""}`}
+            style={{ "--stem": "#a9a9a9", "--row": STEMS.length + 2 } as CSSProperties}
+            aria-label="Metrônomo"
+          >
+            <Strip name="Metrônomo" track={mix.metronome} onChange={setMetronome} />
+            <Lane duration={duration} onSeek={seek}>
+              {hasBeats ? (
+                <>
+                  <svg className="beats" viewBox={`0 0 ${duration} 1`} preserveAspectRatio="none" aria-hidden>
+                    <path d={beats.map((beat) => (beat.downbeat ? `M${beat.time} .2V.8` : `M${beat.time} .38V.62`)).join("")} />
+                  </svg>
+                  <div
+                    className="rates"
+                    role="group"
+                    aria-label="Cliques por batida"
+                    onPointerDown={(event) => event.stopPropagation()}
+                  >
+                    {RATES.map(([rate, label]) => (
+                      <button
+                        key={rate}
+                        type="button"
+                        aria-pressed={mix.metronome.rate === rate}
+                        onClick={() => setMetronome({ rate })}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              ) : (
+                <p className="lane-note" role="status">
+                  {analysisError
+                    ? `Não foi possível reconhecer as batidas: ${analysisError}`
+                    : analysis
+                      ? "Nenhuma batida regular nesta música"
+                      : "Reconhecendo batidas e acordes…"}
+                </p>
+              )}
+            </Lane>
+          </section>
+          <button
+            type="button"
+            className="text-button reset-mixer"
+            title="Restaurar volumes, lados, mudos e solos"
+            disabled={!mixerChanged}
+            onClick={resetMixer}
+          >
+            Restaurar
+          </button>
+          <div className="overlay" aria-hidden>
+            {mix.region && (
+              <div
+                className="region"
+                style={{
+                  left: `${(mix.region.start / duration) * 100}%`,
+                  width: `${((mix.region.end - mix.region.start) / duration) * 100}%`,
+                }}
+              >
+                <span>
+                  {time(mix.region.start)} – {time(mix.region.end)}
+                </span>
+              </div>
             )}
-          </Lane>
-        </section>
-        <button
-          type="button"
-          className="text-button reset-mixer"
-          title="Restaurar volumes, lados, mudos e solos"
-          disabled={!mixerChanged}
-          onClick={resetMixer}
-        >
-          Restaurar
-        </button>
-        <div className="overlay" aria-hidden>
-          {mix.region && (
-            <div
-              className="region"
-              style={{
-                left: `${(mix.region.start / duration) * 100}%`,
-                width: `${((mix.region.end - mix.region.start) / duration) * 100}%`,
-              }}
-            >
-              <span>
-                {time(mix.region.start)} – {time(mix.region.end)}
-              </span>
-            </div>
-          )}
-          <div className="playhead" />
+            <div className="playhead" />
+          </div>
         </div>
+        {showLyrics && (
+          <Lyrics
+            id={id}
+            lyrics={lyrics}
+            onLyrics={setLyrics}
+            follow={followLyrics}
+            position={position}
+            onSeek={seek}
+          />
+        )}
       </div>
 
       {showChords && hasBeats && (
@@ -476,7 +497,16 @@ export function Player({ id, onBack, onError }: Props) {
           </div>
         </div>
         <div className="transport-end">
-          <button type="button" className="pill" disabled title="Ainda não disponível">
+          <button
+            type="button"
+            className={`pill ${showLyrics ? "changed" : ""}`}
+            aria-pressed={showLyrics}
+            title="Mostrar a letra"
+            onClick={() => {
+              setShowLyrics(!showLyrics);
+              localStorage.setItem("letra", showLyrics ? "não" : "sim");
+            }}
+          >
             <MessageSquareQuote size={17} aria-hidden /> Letra
           </button>
           <button

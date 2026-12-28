@@ -17,6 +17,9 @@ export const tauriApi: Api = {
   songs: () => invoke("library_songs"),
   openSong: (id) => invoke("open_song", { id }),
   analyzeSong: (id) => invoke("analyze_song", { id }),
+  transcribeSong: (id, model, language) => invoke("transcribe_song", { id, model, language }),
+  cancelTranscription: () => invoke("cancel_transcription"),
+  saveLyrics: (id, lyrics) => invoke("save_lyrics", { id, lyrics }),
   closeSong: () => invoke("close_song"),
   peaks: async (id) => new Uint8Array(await invoke<ArrayBuffer>("song_peaks", { id })),
   removeSong: (id) => invoke("remove_song", { id }),
@@ -51,6 +54,7 @@ export const tauriApi: Api = {
   onImported: (listener) => on("imported", listener),
   onExportProgress: (listener) => on("export-progress", listener),
   onModelsProgress: (listener) => on("models-progress", listener),
+  onLyricsProgress: (listener) => on("lyrics-progress", listener),
   onLinkToolsProgress: (listener) => on("link-tools-progress", listener),
   onDrop: (listener) =>
     until(

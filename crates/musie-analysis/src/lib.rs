@@ -1,9 +1,10 @@
-//! Batidas, compassos, acordes e tom, com modelos que o aplicativo baixa.
+//! Batidas, compassos, acordes, tom e letra, com modelos que o aplicativo baixa.
 //!
 //! Os modelos são gerados por `tools/export-models/export_analysis.py`.
 
 mod features;
 mod harmony;
+pub mod lyrics;
 mod rhythm;
 
 use std::path::Path;
@@ -35,19 +36,7 @@ pub fn analyze(
     threads: usize,
 ) -> Result<Analysis> {
     ensure!(!audio.is_empty(), "áudio vazio");
-    let environment = ort::init_from(runtime)
-        .with_context(|| format!("não foi possível carregar {}", runtime.display()))?
-        .build()?;
-    let load = |model: &Path| -> Result<Session> {
-        Session::builder(&environment)?
-            .with_optimization_level(GraphOptimizationLevel::All)
-            .map_err(ort::Error::<()>::from)?
-            .with_intra_threads(threads)
-            .map_err(ort::Error::<()>::from)?
-            .commit_from_file(model)
-            .with_context(|| format!("não foi possível carregar o modelo {}", model.display()))
-    };
-
+    let load = loader(runtime, threads)?;
     let [beat, downbeat] = beat_scores(&mut load(beats_model)?, &features::mel(audio)?)?;
     let positions = rhythm::beats(&beat);
     let strong = rhythm::downbeats(&downbeat, &positions);
@@ -81,6 +70,22 @@ pub fn analyze(
                 chord,
             })
             .collect(),
+    })
+}
+
+/// Prepara o ONNX Runtime e devolve como carregar cada modelo.
+fn loader(runtime: &Path, threads: usize) -> Result<impl Fn(&Path) -> Result<Session>> {
+    let environment = ort::init_from(runtime)
+        .with_context(|| format!("não foi possível carregar {}", runtime.display()))?
+        .build()?;
+    Ok(move |model: &Path| {
+        Session::builder(&environment)?
+            .with_optimization_level(GraphOptimizationLevel::All)
+            .map_err(ort::Error::<()>::from)?
+            .with_intra_threads(threads)
+            .map_err(ort::Error::<()>::from)?
+            .commit_from_file(model)
+            .with_context(|| format!("não foi possível carregar o modelo {}", model.display()))
     })
 }
 

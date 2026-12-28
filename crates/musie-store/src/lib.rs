@@ -3,13 +3,13 @@
 use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
-use musie_domain::{Analysis, Mix};
+use musie_domain::{Analysis, Lyrics, Mix};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// Cada item leva a biblioteca de uma versão à seguinte. Nunca altere os antigos.
-const MIGRATIONS: [&str; 3] = [
+const MIGRATIONS: [&str; 4] = [
     "CREATE TABLE songs (
         id TEXT PRIMARY KEY,
         title TEXT NOT NULL,
@@ -21,6 +21,7 @@ const MIGRATIONS: [&str; 3] = [
     ) STRICT",
     "ALTER TABLE songs ADD COLUMN source TEXT",
     "ALTER TABLE songs ADD COLUMN analysis TEXT",
+    "ALTER TABLE songs ADD COLUMN lyrics TEXT",
 ];
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -131,6 +132,11 @@ impl Store {
         self.json(id, "analysis")
     }
 
+    /// `None` se a letra ainda não foi reconhecida.
+    pub fn lyrics(&self, id: &str) -> Result<Option<Lyrics>> {
+        self.json(id, "lyrics")
+    }
+
     fn json<T: DeserializeOwned>(&self, id: &str, column: &'static str) -> Result<Option<T>> {
         let sql = format!("SELECT {column} FROM songs WHERE id = ?1");
         let saved: Option<String> = self
@@ -141,19 +147,22 @@ impl Store {
         Ok(saved.and_then(|json| serde_json::from_str(&json).ok()))
     }
 
+    pub fn save_lyrics(&self, id: &str, lyrics: &Lyrics) -> Result<()> {
+        self.save_json(id, "lyrics", lyrics)
+    }
+
     pub fn save_analysis(&self, id: &str, analysis: &Analysis) -> Result<()> {
-        self.0.execute(
-            "UPDATE songs SET analysis = ?2 WHERE id = ?1",
-            params![id, serde_json::to_string(analysis)?],
-        )?;
-        Ok(())
+        self.save_json(id, "analysis", analysis)
     }
 
     pub fn save_mix(&self, id: &str, mix: &Mix) -> Result<()> {
-        self.0.execute(
-            "UPDATE songs SET mix = ?2 WHERE id = ?1",
-            params![id, serde_json::to_string(mix)?],
-        )?;
+        self.save_json(id, "mix", mix)
+    }
+
+    fn save_json(&self, id: &str, column: &'static str, value: &impl Serialize) -> Result<()> {
+        let sql = format!("UPDATE songs SET {column} = ?2 WHERE id = ?1");
+        self.0
+            .execute(&sql, params![id, serde_json::to_string(value)?])?;
         Ok(())
     }
 }
@@ -170,6 +179,8 @@ fn song(row: &Row<'_>) -> rusqlite::Result<Song> {
 
 #[cfg(test)]
 mod tests {
+    use musie_domain::{Language, Transcriber};
+
     use super::*;
 
     #[test]
@@ -218,6 +229,15 @@ mod tests {
         };
         store.save_analysis("a", &analysis).unwrap();
         assert_eq!(store.analysis("a").unwrap(), Some(analysis));
+
+        assert_eq!(store.lyrics("a").unwrap(), None);
+        let lyrics = Lyrics {
+            language: Language::Pt,
+            model: Transcriber::Small,
+            lines: Vec::new(),
+        };
+        store.save_lyrics("a", &lyrics).unwrap();
+        assert_eq!(store.lyrics("a").unwrap(), Some(lyrics));
 
         store.remove("a").unwrap();
         assert_eq!(store.song("a").unwrap(), None);

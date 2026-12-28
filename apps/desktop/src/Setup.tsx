@@ -7,7 +7,13 @@ const NAMES: Record<ModelInfo["name"], string> = {
   htdemucs: "Separação das faixas",
   beats: "Batidas e compassos",
   chords: "Acordes e tom",
+  "whisper-small": "Letra",
   "scnet-xl": "Separação em alta qualidade",
+  "whisper-turbo": "Letra em alta qualidade",
+};
+const HINTS: Partial<Record<ModelInfo["name"], string>> = {
+  "scnet-xl": "Voz e bateria mais limpas, mas bem mais lenta.",
+  "whisper-turbo": "Erra menos palavras, mas bem mais lenta.",
 };
 
 const size = (models: ModelInfo[]) => models.reduce((total, { bytes }) => total + bytes, 0);
@@ -22,7 +28,7 @@ interface Props {
 
 /** Baixa de uma vez tudo o que o aplicativo precisa para funcionar sem internet. */
 export function Setup({ models, onChange, onSkip }: Props) {
-  const [optional, setOptional] = useState(false);
+  const [optional, setOptional] = useState<ModelInfo["name"][]>([]);
   const [percent, setPercent] = useState(0);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -30,7 +36,7 @@ export function Setup({ models, onChange, onSkip }: Props) {
 
   const essential = models.filter((model) => !model.optional);
   const extra = models.filter((model) => model.optional && !model.installed);
-  const pending = models.filter((model) => !model.installed && (optional || !model.optional));
+  const pending = models.filter((model) => !model.installed && (!model.optional || optional.includes(model.name)));
 
   const install = async () => {
     setPercent(0);
@@ -67,20 +73,25 @@ export function Setup({ models, onChange, onSkip }: Props) {
             </li>
           ))}
         </ul>
-        {extra.length > 0 && (
-          <label className="setup-extra">
+        {extra.length > 0 && <p className="setup-optional">Opcionais, que também podem ser baixados depois:</p>}
+        {extra.map(({ name, bytes }) => (
+          <label key={name} className="setup-extra">
             <input
               type="checkbox"
-              checked={optional}
+              checked={optional.includes(name)}
               disabled={working}
-              onChange={(event) => setOptional(event.target.checked)}
+              onChange={(event) =>
+                setOptional(event.target.checked ? [...optional, name] : optional.filter((other) => other !== name))
+              }
             />
             <span>
-              <strong>Baixar também a alta qualidade ({megabytes(size(extra))})</strong>
-              <small>Voz e bateria mais limpas, mas bem mais lenta. Se preferir, baixe depois, no primeiro uso.</small>
+              <strong>
+                {NAMES[name]} ({megabytes(bytes)})
+              </strong>
+              <small>{HINTS[name]}</small>
             </span>
           </label>
-        )}
+        ))}
         {error && (
           <p className="error" role="alert">
             {error}

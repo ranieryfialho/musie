@@ -1,4 +1,4 @@
-//! Processo isolado que executa uma separação ou uma análise e termina.
+//! Processo isolado que executa uma separação, análise ou transcrição e termina.
 //!
 //! Recebe um `WorkerRequest` em uma linha do stdin e emite `WorkerEvent`s no
 //! stdout. Se o stdin fechar, o aplicativo morreu e o worker encerra também.
@@ -7,10 +7,11 @@ use std::io::{Read, Write};
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, ensure};
+use musie_analysis::lyrics;
 use musie_audio::Stereo;
 use musie_domain::{
-    Analysis, AnalysisRequest, SAMPLE_RATE, SeparationRequest, StemFile, StemFormat, WorkerEvent,
-    WorkerRequest,
+    Analysis, AnalysisRequest, Lyrics, SAMPLE_RATE, SeparationRequest, StemFile, StemFormat,
+    TranscriptionRequest, WorkerEvent, WorkerRequest,
 };
 use musie_infer::Separator;
 
@@ -42,6 +43,9 @@ fn run() -> Result<WorkerEvent> {
         }
         WorkerRequest::Analyze(request) => {
             analyze(&request).map(|analysis| WorkerEvent::Analyzed { analysis })
+        }
+        WorkerRequest::Transcribe(request) => {
+            transcribe(&request).map(|lyrics| WorkerEvent::Transcribed { lyrics })
         }
     }
 }
@@ -97,12 +101,7 @@ fn analyze(request: &AnalysisRequest) -> Result<Analysis> {
         }
     }
     ensure!(sum.frames() > 0, "a música não tem faixas");
-    let sum = musie_audio::resample(sum, musie_analysis::RATE as u32)?;
-    let mono: Vec<f32> = sum.channels[0]
-        .iter()
-        .zip(&sum.channels[1])
-        .map(|(left, right)| (left + right) / 2.0)
-        .collect();
+    let mono = mono(&musie_audio::resample(sum, musie_analysis::RATE as u32)?);
     musie_analysis::analyze(
         &mono,
         &request.beats_model,
@@ -110,6 +109,25 @@ fn analyze(request: &AnalysisRequest) -> Result<Analysis> {
         &request.runtime,
         request.threads,
     )
+}
+
+fn transcribe(request: &TranscriptionRequest) -> Result<Lyrics> {
+    let voice = mono(&musie_audio::load(&request.vocals, lyrics::RATE as u32)?);
+    let options = lyrics::Options {
+        model: request.model,
+        model_dir: &request.model_dir,
+        language: request.language,
+        runtime: &request.runtime,
+        threads: request.threads,
+    };
+    lyrics::transcribe(&voice, &options, |completed, total| {
+        emit(&WorkerEvent::Transcribing { completed, total });
+    })
+}
+
+fn mono(audio: &Stereo) -> Vec<f32> {
+    let [left, right] = &audio.channels;
+    left.iter().zip(right).map(|(l, r)| (l + r) / 2.0).collect()
 }
 
 fn emit(event: &WorkerEvent) {

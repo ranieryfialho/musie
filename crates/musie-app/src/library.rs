@@ -1,17 +1,18 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
+use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use musie_domain::{
-    Analysis, AnalysisRequest, Mix, Model, SAMPLE_RATE, SeparationRequest, Stem, StemFormat,
-    WorkerEvent,
+    Analysis, AnalysisRequest, Language, Line, Lyrics, Mix, Model, SAMPLE_RATE, SeparationRequest,
+    Stem, StemFormat, Transcriber, TranscriptionRequest, WorkerEvent,
 };
 use musie_model::Package;
 use musie_store::{Song, Store};
 
-use crate::separation::{Outcome, analyze, separate};
+use crate::separation::{Outcome, analyze, separate, transcribe};
 
 /// Faixas refeitas, à espera de substituir as atuais.
 const NEW: &str = "nova";
@@ -45,6 +46,8 @@ pub struct Library {
     store: Mutex<Store>,
     installing: Mutex<()>,
     analyzing: Mutex<()>,
+    /// Uma separação ou transcrição por vez: cada uma usa toda a CPU e alguns GB.
+    working: Mutex<()>,
 }
 
 impl Library {
@@ -58,6 +61,7 @@ impl Library {
             store,
             installing: Mutex::new(()),
             analyzing: Mutex::new(()),
+            working: Mutex::new(()),
         })
     }
 
@@ -66,13 +70,11 @@ impl Library {
     }
 
     pub fn model_path(&self, package: Package) -> PathBuf {
-        self.root
-            .join("models")
-            .join(format!("{}.onnx", package.name()))
+        self.root.join("models").join(package.file_name())
     }
 
     pub fn installed(&self, package: Package) -> bool {
-        self.model_path(package).is_file()
+        self.model_path(package).exists()
     }
 
     /// Baixa e instala os modelos que faltarem, um por vez. Os que terminarem ficam,
@@ -173,10 +175,76 @@ impl Library {
         Ok(analysis)
     }
 
+    /// `None` se a letra ainda não foi reconhecida.
+    pub fn lyrics(&self, id: &str) -> Result<Option<Lyrics>> {
+        self.store().lyrics(id)
+    }
+
+    /// Guarda a letra corrigida pelo usuário. Linhas sem texto saem.
+    pub fn save_lyrics(&self, id: &str, mut lyrics: Lyrics) -> Result<Lyrics> {
+        for Line { text, .. } in &mut lyrics.lines {
+            *text = text.trim().to_owned();
+        }
+        lyrics.lines.retain(|line| !line.text.is_empty());
+        self.store().save_lyrics(id, &lyrics)?;
+        Ok(lyrics)
+    }
+
+    /// Reconhece a letra e substitui a que houver. Devolve `None` se for cancelado.
+    pub fn transcribe(
+        &self,
+        id: &str,
+        model: Transcriber,
+        language: Option<Language>,
+        tools: &Tools,
+        cancelled: &AtomicBool,
+        progress: impl FnMut(f64),
+    ) -> Result<Option<Lyrics>> {
+        let package = Package::Lyrics(model);
+        ensure!(
+            self.installed(package),
+            "o modelo de letra ainda não foi instalado"
+        );
+        let vocals = self.stem_path(&self.song(id)?.id, Stem::Vocals);
+        let request = TranscriptionRequest {
+            vocals,
+            model,
+            model_dir: self.model_path(package),
+            language,
+            runtime: tools.runtime.clone(),
+            threads: 0,
+        };
+        let Some(_working) = self.wait_turn(cancelled) else {
+            return Ok(None);
+        };
+        let lyrics = transcribe(&tools.worker, request, cancelled, progress)?;
+        if let Some(lyrics) = &lyrics {
+            self.store().save_lyrics(id, lyrics)?;
+        }
+        Ok(lyrics)
+    }
+
+    /// Espera a tarefa pesada em andamento terminar. `None` se for cancelado.
+    fn wait_turn(&self, cancelled: &AtomicBool) -> Option<MutexGuard<'_, ()>> {
+        loop {
+            if cancelled.load(Ordering::Relaxed) {
+                return None;
+            }
+            match self.working.try_lock() {
+                Ok(guard) => return Some(guard),
+                Err(TryLockError::Poisoned(error)) => return Some(error.into_inner()),
+                Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(100)),
+            }
+        }
+    }
+
+    fn stem_path(&self, id: &str, stem: Stem) -> PathBuf {
+        self.song_dir(id).join(format!("{}.wav", stem.file_stem()))
+    }
+
     pub fn stems(&self, id: &str) -> Vec<(Stem, PathBuf)> {
-        let dir = self.song_dir(id);
         Stem::ALL
-            .map(|stem| (stem, dir.join(format!("{}.wav", stem.file_stem()))))
+            .map(|stem| (stem, self.stem_path(id, stem)))
             .to_vec()
     }
 
@@ -212,7 +280,7 @@ impl Library {
     ) -> Result<Imported> {
         let model_path = self.model_path(Package::Separation(model));
         ensure!(
-            model_path.is_file(),
+            self.installed(Package::Separation(model)),
             "o modelo de separação ainda não foi instalado"
         );
         let mut hasher = blake3::Hasher::new();
@@ -241,6 +309,9 @@ impl Library {
             runtime: tools.runtime.clone(),
             threads: 0,
             format: StemFormat::Library,
+        };
+        let Some(_working) = self.wait_turn(cancelled) else {
+            return Ok(Imported::Cancelled);
         };
         let result = separate(&tools.worker, &request, cancelled, on_event);
         let frames = match result {

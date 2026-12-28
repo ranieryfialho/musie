@@ -1,4 +1,5 @@
 mod analysis;
+mod lyrics;
 mod mix;
 
 use std::path::PathBuf;
@@ -6,6 +7,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 pub use analysis::{Analysis, Beat, Chord, Click, ClickRate, Key, Quality, clicks};
+pub use lyrics::{Language, Line, Lyrics, Transcriber};
 pub use mix::{LoopRegion, MAX_GAIN, Metronome, Mix, SEMITONE_RANGE, SPEED_RANGE, Track};
 
 pub const SAMPLE_RATE: u32 = 44_100;
@@ -73,6 +75,19 @@ pub enum StemFormat {
 pub enum WorkerRequest {
     Separate(SeparationRequest),
     Analyze(AnalysisRequest),
+    Transcribe(TranscriptionRequest),
+}
+
+/// Reconhecimento da letra na faixa de voz.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TranscriptionRequest {
+    pub vocals: PathBuf,
+    pub model: Transcriber,
+    pub model_dir: PathBuf,
+    /// Ausente para reconhecer o idioma.
+    pub language: Option<Language>,
+    pub runtime: PathBuf,
+    pub threads: usize,
 }
 
 /// Análise de batidas e acordes da soma das faixas.
@@ -106,6 +121,8 @@ pub enum WorkerEvent {
     Writing,
     Finished { stems: Vec<StemFile>, frames: u64 },
     Analyzed { analysis: Analysis },
+    Transcribing { completed: usize, total: usize },
+    Transcribed { lyrics: Lyrics },
     Failed { message: String },
 }
 

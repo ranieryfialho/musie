@@ -14,6 +14,7 @@ Separador de faixas para músicos, em Rust. Tudo roda no seu computador, sem ser
 - Velocidade de 0,5× a 1,5× e tom de −12 a +12 semitons, independentes; a bateria não muda de tom
 - Metrônomo que segue as batidas da música, com volume, lado e 0,5×, 1× ou 2×
 - Acordes, tom e BPM reconhecidos no próprio computador, sempre no tom e na velocidade atuais
+- Letra reconhecida na faixa de voz, que acompanha a música e pode ser corrigida
 - Repetição de um trecho
 - Exporta uma faixa ou a mixagem em MP3 ou WAV
 
@@ -36,8 +37,8 @@ npm run dev                       # só a tela, no navegador, com dados fictíci
 APPIMAGE_EXTRACT_AND_RUN=1 NO_STRIP=1 npm run bundle   # gera AppImage e .deb em target/release/bundle
 ```
 
-O pacote não inclui os modelos. Na primeira abertura, uma tela mostra o que falta e baixa tudo de uma vez (105 MB; a
-alta qualidade é opcional). Os pesos vêm do endereço dos próprios autores, e o aplicativo monta os arquivos ONNX e
+O pacote não inclui os modelos. Na primeira abertura, uma tela mostra o que falta e baixa tudo de uma vez (357 MB; os
+modelos de alta qualidade são opcionais). Os pesos vêm do endereço dos próprios autores, e o aplicativo monta os arquivos ONNX e
 confere o resultado. Se a internet cair, os modelos que já terminaram ficam guardados.
 
 Também dá para separar pelo terminal, na raiz do projeto:
@@ -65,6 +66,19 @@ e [BTC](https://github.com/jayg996/BTC-ISMIR19), têm licença MIT; as licenças
 
 O reconhecimento erra às vezes: trechos sem ritmo marcado, inversões e acordes com muitas notas são os casos mais
 difíceis. Os acordes não informam o baixo (`C/E` aparece como `C`).
+
+## Letra
+
+O botão "Letra" reconhece o que é cantado na faixa de voz e acompanha a música linha a linha. Dá para corrigir o texto,
+escolher o idioma e refazer com o modelo maior. Tudo roda no computador, com o [Whisper](https://github.com/openai/whisper)
+convertido pela [comunidade ONNX](https://huggingface.co/onnx-community).
+
+| Qualidade | Modelo | Download | Memória | 1 min de música em um Core i5 de 2012 | Licença |
+|---|---|---|---|---|---|
+| Rápida | Whisper small | 252 MB | 1,4 GB | cerca de 1 min | Apache 2.0 |
+| Alta | Whisper large-v3-turbo | 1,1 GB | 3 GB | cerca de 2 min e meio | MIT |
+
+O resultado é melhor com uma voz solista em destaque. Corais e vozes sobrepostas têm mais erros.
 
 ## Links
 

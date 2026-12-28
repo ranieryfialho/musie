@@ -1,4 +1,4 @@
-import { type Analysis, type Api, type Job, type Mix, type ModelInfo, type Song, STEMS } from "./types";
+import { type Analysis, type Api, type Job, type Lyrics, type Mix, type ModelInfo, type Song, STEMS } from "./types";
 
 /** Dados fictícios para trabalhar na tela pelo navegador, sem o aplicativo. */
 export function createMock(): Api {
@@ -61,8 +61,22 @@ export function createMock(): Api {
     { name: "htdemucs", bytes: 84_141_911, installed, optional: false },
     { name: "beats", bytes: 8_451_101, installed, optional: false },
     { name: "chords", bytes: 12_229_576, installed, optional: false },
+    { name: "whisper-small", bytes: 251_516_681, installed, optional: false },
     { name: "scnet-xl", bytes: 214_000_000, installed: false, optional: true },
+    { name: "whisper-turbo", bytes: 1_087_361_337, installed: false, optional: true },
   ];
+  const lyrics = new Map<string, Lyrics>();
+  let transcribing = 0;
+  const example = (): Lyrics => ({
+    language: "pt",
+    model: "whisper-small",
+    lines: Array.from({ length: 30 }, (_, index) => ({
+      start: 8 + index * 6,
+      end: 13 + index * 6,
+      text: ["Esta é uma linha de exemplo", "Outra linha, um pouco mais comprida, para ver onde o texto quebra", "E mais uma"][index % 3] ?? "",
+    })),
+  });
+  if (!location.search.includes("sem-letra")) lyrics.set("1", example());
   if (location.search.includes("sem-musicas")) songs = [];
   let toolsReady = false;
   const pause = (milliseconds: number) => new Promise((done) => setTimeout(done, milliseconds));
@@ -79,11 +93,27 @@ export function createMock(): Api {
       duration = found.duration;
       playing = false;
       base = 0;
-      return { song: found, mix, analysis: id === "1" ? analysis(duration) : null };
+      return { song: found, mix, analysis: id === "1" ? analysis(duration) : null, lyrics: lyrics.get(id) ?? null };
     },
     analyzeSong: async (id) => {
       await pause(2500);
       return id === "3" ? { bpm: null, key: null, beats: [] } : analysis(duration);
+    },
+    transcribeSong: async (id, model, language) => {
+      const turn = ++transcribing;
+      await pause(3000);
+      if (turn !== transcribing) return null;
+      const result = { ...example(), model, language: language ?? "pt" };
+      lyrics.set(id, result);
+      return result;
+    },
+    cancelTranscription: async () => {
+      transcribing += 1;
+    },
+    saveLyrics: async (id, edited) => {
+      const result = { ...edited, lines: edited.lines.filter((line) => line.text.trim()) };
+      lyrics.set(id, result);
+      return result;
     },
     closeSong: async () => {
       playing = false;
@@ -160,7 +190,7 @@ export function createMock(): Api {
         models = models.map((model) => ({ ...model, installed: model.installed || model.name === "htdemucs" }));
         throw "não foi possível baixar o modelo: sem resposta do servidor, confira a internet";
       }
-      models = models.map((model) => ({ ...model, installed: optional || !model.optional }));
+      models = models.map((model) => ({ ...model, installed: model.installed || !model.optional || optional.includes(model.name) }));
     },
     exportSong: async () => {},
     pickSongs: async () => [],
@@ -170,6 +200,10 @@ export function createMock(): Api {
     onExportProgress: () => () => {},
     onModelsProgress: (listener) => {
       const timer = setInterval(() => listener(42), 1000);
+      return () => clearInterval(timer);
+    },
+    onLyricsProgress: (listener) => {
+      const timer = setInterval(() => listener({ installing: false, percent: 42 }), 1000);
       return () => clearInterval(timer);
     },
     onLinkToolsProgress: () => () => {},

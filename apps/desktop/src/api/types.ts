@@ -65,6 +65,28 @@ export interface Analysis {
   beats: Beat[];
 }
 
+/** Modelo de letra, do mais rápido ao de maior qualidade. */
+export type Transcriber = "whisper-small" | "whisper-turbo";
+export type Language = "pt" | "en" | "es" | "fr" | "it" | "de" | "ja" | "ko";
+
+export interface Line {
+  start: number;
+  end: number;
+  text: string;
+}
+
+export interface Lyrics {
+  language: Language;
+  model: Transcriber;
+  lines: Line[];
+}
+
+export interface Transcribing {
+  /** Ainda baixando o modelo. */
+  installing: boolean;
+  percent: number;
+}
+
 export interface Mix {
   tracks: Track[];
   master: number;
@@ -79,7 +101,7 @@ export type Model = "htdemucs" | "scnet-xl";
 
 /** Modelo que o aplicativo baixa. */
 export interface ModelInfo {
-  name: Model | "beats" | "chords";
+  name: Model | Transcriber | "beats" | "chords";
   bytes: number;
   installed: boolean;
   optional: boolean;
@@ -135,9 +157,14 @@ type Unsubscribe = () => void;
 
 export interface Api {
   songs(): Promise<Song[]>;
-  /** `analysis` é nula enquanto a música não passar por `analyzeSong`. */
-  openSong(id: string): Promise<{ song: Song; mix: Mix; analysis: Analysis | null }>;
+  /** `analysis` é nula enquanto a música não passar por `analyzeSong`, e `lyrics`, por `transcribeSong`. */
+  openSong(id: string): Promise<{ song: Song; mix: Mix; analysis: Analysis | null; lyrics: Lyrics | null }>;
   analyzeSong(id: string): Promise<Analysis>;
+  /** Sem `language`, reconhece o idioma. Nula se for cancelada. */
+  transcribeSong(id: string, model: Transcriber, language: Language | null): Promise<Lyrics | null>;
+  cancelTranscription(): Promise<void>;
+  /** Devolve a letra como ficou, sem as linhas vazias. */
+  saveLyrics(id: string, lyrics: Lyrics): Promise<Lyrics>;
   closeSong(): Promise<void>;
   peaks(id: string): Promise<Uint8Array>;
   removeSong(id: string): Promise<void>;
@@ -157,8 +184,8 @@ export interface Api {
   improveSong(id: string): Promise<boolean>;
   cancelJob(id: number): Promise<void>;
   models(): Promise<ModelInfo[]>;
-  /** Instala os necessários que faltarem; com `optional`, os opcionais também. */
-  installModels(optional: boolean): Promise<void>;
+  /** Instala os necessários que faltarem e os opcionais escolhidos. */
+  installModels(optional: ModelInfo["name"][]): Promise<void>;
   exportSong(id: string, mix: Mix, options: ExportOptions, target: string): Promise<void>;
   pickSongs(): Promise<string[]>;
   pickTarget(name: string): Promise<string | null>;
@@ -166,6 +193,7 @@ export interface Api {
   onImported(listener: (song: Song) => void): Unsubscribe;
   onExportProgress(listener: (percent: number) => void): Unsubscribe;
   onModelsProgress(listener: (percent: number) => void): Unsubscribe;
+  onLyricsProgress(listener: (progress: Transcribing) => void): Unsubscribe;
   onLinkToolsProgress(listener: (percent: number) => void): Unsubscribe;
   onDrop(listener: (event: { over: boolean; paths?: string[] }) => void): Unsubscribe;
 }

@@ -2345,6 +2345,8 @@ dependencies = [
  "musie-domain",
  "ort",
  "realfft",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

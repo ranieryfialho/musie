@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use musie_domain::{
-    Analysis, AnalysisRequest, SeparationRequest, StemFile, WorkerEvent, WorkerRequest,
+    Analysis, AnalysisRequest, Lyrics, SeparationRequest, StemFile, TranscriptionRequest,
+    WorkerEvent, WorkerRequest,
 };
 
 pub enum Outcome {
@@ -59,6 +60,26 @@ pub fn analyze(
     match run(worker, &request, cancelled, &mut |_| {})? {
         None => Ok(None),
         Some(WorkerEvent::Analyzed { analysis }) => Ok(Some(analysis)),
+        Some(_) => bail!("resposta inesperada do worker"),
+    }
+}
+
+/// Reconhece a letra em um processo próprio. `None` se for cancelado.
+pub fn transcribe(
+    worker: &Path,
+    request: TranscriptionRequest,
+    cancelled: &AtomicBool,
+    mut progress: impl FnMut(f64),
+) -> Result<Option<Lyrics>> {
+    let request = WorkerRequest::Transcribe(request);
+    let event = run(worker, &request, cancelled, &mut |event| {
+        if let WorkerEvent::Transcribing { completed, total } = event {
+            progress(*completed as f64 / (*total).max(1) as f64);
+        }
+    })?;
+    match event {
+        None => Ok(None),
+        Some(WorkerEvent::Transcribed { lyrics }) => Ok(Some(lyrics)),
         Some(_) => bail!("resposta inesperada do worker"),
     }
 }
@@ -114,7 +135,9 @@ fn run(
             serde_json::from_str(&line).context("resposta inválida do worker")?;
         on_event(&event);
         match event {
-            WorkerEvent::Finished { .. } | WorkerEvent::Analyzed { .. } => return Ok(Some(event)),
+            WorkerEvent::Finished { .. }
+            | WorkerEvent::Analyzed { .. }
+            | WorkerEvent::Transcribed { .. } => return Ok(Some(event)),
             WorkerEvent::Failed { message } => bail!(message),
             _ => {}
         }

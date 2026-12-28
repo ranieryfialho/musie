@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use musie_app::{ExportOptions, Imported, Library, Tools, export};
-use musie_domain::{Mix, Model, Stem};
+use musie_domain::{Line, Mix, Model, Stem, Transcriber};
 use musie_model::Package;
 
 #[test]
@@ -18,8 +18,8 @@ fn imports_once_and_exports() {
     let library = Library::open(&root).unwrap();
     std::fs::create_dir_all(root.join("models")).unwrap();
     for package in Package::ESSENTIAL {
-        let installed = data.join(format!("models/{}.onnx", package.name()));
-        std::fs::copy(installed, library.model_path(package)).unwrap();
+        let installed = data.join("models").join(package.file_name());
+        std::os::unix::fs::symlink(installed, library.model_path(package)).unwrap();
     }
     let tools = Tools {
         worker: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/release/musie-worker"),
@@ -63,6 +63,23 @@ fn imports_once_and_exports() {
     println!("{:?} {:?}", analysis.bpm, analysis.key);
     assert!(!analysis.beats.is_empty());
     assert_eq!(library.analysis(&added.id).unwrap(), Some(analysis.clone()));
+
+    let small = Transcriber::Small;
+    let transcribe =
+        |cancelled| library.transcribe(&added.id, small, None, &tools, cancelled, |_| {});
+    assert_eq!(transcribe(&already).unwrap(), None);
+    let mut lyrics = transcribe(&running).unwrap().unwrap();
+    println!("{lyrics:?}");
+    assert_eq!(library.lyrics(&added.id).unwrap(), Some(lyrics.clone()));
+    let line = |text: &str| Line {
+        start: 1.0,
+        end: 2.0,
+        text: text.into(),
+    };
+    lyrics.lines = vec![line(" corrigida "), line("  ")];
+    let saved = library.save_lyrics(&added.id, lyrics).unwrap();
+    assert_eq!(saved.lines, [line("corrigida")]);
+    assert_eq!(library.lyrics(&added.id).unwrap(), Some(saved));
 
     let stems = library.stems(&added.id);
     let mix = Mix {

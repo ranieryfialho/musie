@@ -3,13 +3,13 @@
 mod jobs;
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use anyhow::Context;
+use anyhow::{Context, ensure};
 use jobs::{Input, Job, Jobs};
 use musie_app::{ExportOptions, Library, Tools};
-use musie_domain::{Analysis, Mix, Model};
+use musie_domain::{Analysis, Language, Lyrics, Mix, Model, Transcriber};
 use musie_engine::{Player, PlayerState};
 use musie_import::{Link, Resolution, Toolbox, resolve};
 use musie_model::Package;
@@ -26,6 +26,8 @@ struct App {
     tools: Tools,
     /// Música aberta no player.
     current: Mutex<Option<String>>,
+    /// Cancela o reconhecimento de letra em andamento.
+    transcription: Mutex<Arc<AtomicBool>>,
 }
 
 /// Erro em texto, pronto para ser mostrado na interface.
@@ -41,6 +43,8 @@ struct OpenedSong {
     mix: Mix,
     /// Ausente enquanto a música não for analisada.
     analysis: Option<Analysis>,
+    /// Ausente enquanto a letra não for reconhecida.
+    lyrics: Option<Lyrics>,
 }
 
 #[tauri::command(async)]
@@ -54,6 +58,7 @@ fn open_song(app: State<'_, App>, id: String) -> Answer<OpenedSong> {
         let song = app.library.song(&id)?;
         let mix = app.library.mix(&id)?;
         let analysis = app.library.analysis(&id)?;
+        let lyrics = app.library.lyrics(&id)?;
         let mut current = app.current.lock().unwrap_or_else(PoisonError::into_inner);
         app.player.open(&app.library.stems(&id), mix.clone())?;
         if let Some(analysis) = &analysis {
@@ -64,6 +69,7 @@ fn open_song(app: State<'_, App>, id: String) -> Answer<OpenedSong> {
             song,
             mix,
             analysis,
+            lyrics,
         })
     };
     open().map_err(text)
@@ -83,6 +89,75 @@ fn analyze_song(app: State<'_, App>, id: String) -> Answer<Analysis> {
         app.player.set_beats(analysis.beats.clone());
     }
     Ok(analysis)
+}
+
+/// Andamento do reconhecimento de letra.
+#[derive(Clone, Serialize)]
+struct Transcribing {
+    /// Ainda baixando o modelo.
+    installing: bool,
+    percent: i32,
+}
+
+/// Reconhece a letra, baixando o modelo se faltar. `None` se for cancelado.
+#[tauri::command(async)]
+fn transcribe_song(
+    handle: AppHandle,
+    app: State<'_, App>,
+    id: String,
+    model: Transcriber,
+    language: Option<Language>,
+) -> Answer<Option<Lyrics>> {
+    let cancelled = Arc::new(AtomicBool::new(false));
+    // Só um por vez: um pedido novo cancela o anterior.
+    replace_transcription(&app, Arc::clone(&cancelled));
+    let mut shown = None;
+    let mut report = |installing, progress: f64| {
+        let percent = (progress * 100.0) as i32;
+        if shown != Some((installing, percent)) {
+            shown = Some((installing, percent));
+            let _ = handle.emit(
+                "lyrics-progress",
+                Transcribing {
+                    installing,
+                    percent,
+                },
+            );
+        }
+    };
+    let installed = app.library.install(&[Package::Lyrics(model)], |done| {
+        ensure!(!cancelled.load(Ordering::Relaxed), "cancelado");
+        report(true, done);
+        Ok(())
+    });
+    if cancelled.load(Ordering::Relaxed) {
+        return Ok(None);
+    }
+    installed.map_err(text)?;
+    app.library
+        .transcribe(&id, model, language, &app.tools, &cancelled, |done| {
+            report(false, done);
+        })
+        .map_err(text)
+}
+
+fn replace_transcription(app: &App, next: Arc<AtomicBool>) {
+    let mut current = app
+        .transcription
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    std::mem::replace(&mut *current, next).store(true, Ordering::Relaxed);
+}
+
+#[tauri::command(async)]
+fn cancel_transcription(app: State<'_, App>) {
+    replace_transcription(&app, Arc::default());
+}
+
+/// Guarda a letra corrigida e a devolve como ficou.
+#[tauri::command(async)]
+fn save_lyrics(app: State<'_, App>, id: String, lyrics: Lyrics) -> Answer<Lyrics> {
+    app.library.save_lyrics(&id, lyrics).map_err(text)
 }
 
 #[tauri::command(async)]
@@ -220,13 +295,11 @@ fn models(app: State<'_, App>) -> Vec<ModelInfo> {
     essential.into_iter().chain(optional).collect()
 }
 
-/// Instala os modelos necessários que faltarem e, se pedido, também os opcionais.
+/// Instala os modelos necessários que faltarem e os opcionais escolhidos.
 #[tauri::command(async)]
-fn install_models(handle: AppHandle, app: State<'_, App>, optional: bool) -> Answer<()> {
+fn install_models(handle: AppHandle, app: State<'_, App>, optional: Vec<String>) -> Answer<()> {
     let mut packages = Package::ESSENTIAL.to_vec();
-    if optional {
-        packages.extend(Package::OPTIONAL);
-    }
+    packages.extend(optional.iter().filter_map(|name| Package::from_name(name)));
     let mut progress = percent(&handle, "models-progress");
     app.library
         .install(&packages, |done| {
@@ -294,6 +367,7 @@ fn setup(app: &AppHandle) -> anyhow::Result<App> {
         links,
         tools,
         current: Mutex::default(),
+        transcription: Mutex::default(),
     })
 }
 
@@ -321,6 +395,9 @@ fn main() {
             library_songs,
             open_song,
             analyze_song,
+            transcribe_song,
+            cancel_transcription,
+            save_lyrics,
             close_song,
             song_peaks,
             remove_song,
@@ -348,6 +425,7 @@ fn main() {
             if let RunEvent::Exit = event
                 && let Some(state) = app.try_state::<App>()
             {
+                replace_transcription(&state, Arc::default());
                 state.jobs.shutdown();
             }
         });

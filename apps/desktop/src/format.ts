@@ -51,4 +51,5 @@ export function naming(key: Key | null, semitones: number) {
   };
 }
 
-export const megabytes = (bytes: number) => `${Math.round(bytes / 1e6)} MB`;
+export const megabytes = (bytes: number) =>
+  bytes < 1e9 ? `${Math.round(bytes / 1e6)} MB` : `${(bytes / 1e9).toFixed(1).replace(".", ",")} GB`;

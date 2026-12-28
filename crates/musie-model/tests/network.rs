@@ -3,7 +3,7 @@ use musie_model::Package;
 
 /// `install` só termina bem se o modelo montado for idêntico ao original.
 #[test]
-#[ignore = "baixa 300 MB"]
+#[ignore = "baixa 1,7 GB"]
 fn installs_the_official_weights() {
     let dir = std::env::temp_dir().join(format!("musie-model-{}", std::process::id()));
     let results = Package::ESSENTIAL.into_iter().chain(Package::OPTIONAL);
@@ -24,5 +24,5 @@ fn installs_the_official_weights() {
         result.unwrap();
     }
     assert!(stopped.is_err());
-    assert_eq!(files, 4);
+    assert_eq!(files, 6);
 }

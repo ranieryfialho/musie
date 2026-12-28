@@ -10,7 +10,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail, ensure};
 use half::f16;
-use musie_domain::Model;
+use musie_domain::{Model, Transcriber};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use zip::ZipArchive;
@@ -24,18 +24,42 @@ pub enum Package {
     Separation(Model),
     Beats,
     Chords,
+    Lyrics(Transcriber),
 }
 
 impl Package {
     /// Necessários para usar o aplicativo.
-    pub const ESSENTIAL: [Self; 3] = [Self::Separation(Model::Htdemucs), Self::Beats, Self::Chords];
-    pub const OPTIONAL: [Self; 1] = [Self::Separation(Model::ScnetXl)];
+    pub const ESSENTIAL: [Self; 4] = [
+        Self::Separation(Model::Htdemucs),
+        Self::Beats,
+        Self::Chords,
+        Self::Lyrics(Transcriber::Small),
+    ];
+    pub const OPTIONAL: [Self; 2] = [
+        Self::Separation(Model::ScnetXl),
+        Self::Lyrics(Transcriber::Turbo),
+    ];
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        let mut all = Self::ESSENTIAL.into_iter().chain(Self::OPTIONAL);
+        all.find(|package| package.name() == name)
+    }
 
     pub const fn name(self) -> &'static str {
         match self {
             Self::Separation(model) => model.name(),
             Self::Beats => "beats",
             Self::Chords => "chords",
+            Self::Lyrics(Transcriber::Small) => "whisper-small",
+            Self::Lyrics(Transcriber::Turbo) => "whisper-turbo",
+        }
+    }
+
+    /// Arquivo na pasta de modelos ou, no caso da letra, pasta com os três arquivos.
+    pub fn file_name(self) -> String {
+        match self {
+            Self::Lyrics(_) => self.name().to_owned(),
+            _ => format!("{}.onnx", self.name()),
         }
     }
 
@@ -46,16 +70,93 @@ impl Package {
             Self::Separation(Model::ScnetXl) => 214_063_778,
             Self::Beats => 8_451_101,
             Self::Chords => 12_229_576,
+            Self::Lyrics(model) => {
+                let [encoder, decoder, tokenizer] = &lyrics_files(model).1;
+                encoder.bytes + decoder.bytes + tokenizer.bytes
+            }
         }
     }
 
-    fn recipe(self) -> &'static [u8] {
-        match self {
+    /// `None` se os arquivos publicados já servem como estão.
+    fn recipe(self) -> Option<&'static [u8]> {
+        Some(match self {
             Self::Separation(Model::Htdemucs) => include_bytes!("../htdemucs.recipe.zip"),
             Self::Separation(Model::ScnetXl) => include_bytes!("../scnet-xl.recipe.zip"),
             Self::Beats => include_bytes!("../beats.recipe.zip"),
             Self::Chords => include_bytes!("../chords.recipe.zip"),
+            Self::Lyrics(_) => return None,
+        })
+    }
+}
+
+struct Published {
+    path: &'static str,
+    name: &'static str,
+    bytes: u64,
+    sha256: &'static str,
+}
+
+/// Endereço da versão convertida pela comunidade ONNX e seus arquivos.
+const fn lyrics_files(model: Transcriber) -> (&'static str, [Published; 3]) {
+    const fn encoder(bytes: u64, sha256: &'static str) -> Published {
+        Published {
+            path: "onnx/encoder_model_int8.onnx",
+            name: "encoder.onnx",
+            bytes,
+            sha256,
         }
+    }
+    const fn decoder(bytes: u64, sha256: &'static str) -> Published {
+        Published {
+            path: "onnx/decoder_model_merged_int8.onnx",
+            name: "decoder.onnx",
+            bytes,
+            sha256,
+        }
+    }
+    const fn tokenizer(bytes: u64, sha256: &'static str) -> Published {
+        Published {
+            path: "tokenizer.json",
+            name: "tokenizer.json",
+            bytes,
+            sha256,
+        }
+    }
+    match model {
+        Transcriber::Small => (
+            "https://huggingface.co/onnx-community/whisper-small_timestamped/resolve/65caa70f294b46e1c33ff820aae6b16d048ab818",
+            [
+                encoder(
+                    92_240_465,
+                    "496dac83b9392d70cc6f5d54a0abf0d6965e3fbf429910377e8c30dfecb2e1a7",
+                ),
+                decoder(
+                    156_795_750,
+                    "c831996a6d5a535cf17447b0d7ecc36da6b72696e6fb906852ba6136b9199abb",
+                ),
+                tokenizer(
+                    2_480_466,
+                    "27fc476bfe7f17299480be2273fc0608e4d5a99aba2ab5dec5374b4482d1a566",
+                ),
+            ],
+        ),
+        Transcriber::Turbo => (
+            "https://huggingface.co/onnx-community/whisper-large-v3-turbo_timestamped/resolve/b3f77bf9a8c4d5ea3415827033d1ffea7955fd9a",
+            [
+                encoder(
+                    644_883_258,
+                    "3cb43fe7c779110a2f33635fbe24d0db175720834215cb1e4dcc51d4786af156",
+                ),
+                decoder(
+                    439_997_434,
+                    "b4ab1c92a9bcf8c8fdc49deacb57ac51b707d5248bc7868af42371b896c3ae52",
+                ),
+                tokenizer(
+                    2_480_645,
+                    "b3c8202bbf06d8ee4232c5984baa563784ac4737e2e7fdc42fa180200d3cfcdb",
+                ),
+            ],
+        ),
     }
 }
 
@@ -91,9 +192,13 @@ pub fn install(
     target: &Path,
     mut progress: impl FnMut(f64) -> Result<()>,
 ) -> Result<()> {
-    let mut kit = ZipArchive::new(Cursor::new(package.recipe()))?;
-    let recipe: Recipe = serde_json::from_reader(kit.by_name("recipe.json")?)?;
     fs::create_dir_all(target.parent().context("pasta de modelos inválida")?)?;
+    if let Package::Lyrics(model) = package {
+        return download_all(model, target, &mut progress);
+    }
+    let kit = package.recipe().context("modelo sem receita")?;
+    let mut kit = ZipArchive::new(Cursor::new(kit))?;
+    let recipe: Recipe = serde_json::from_reader(kit.by_name("recipe.json")?)?;
 
     let weights = target.with_extension("pesos.parcial");
     let partial = target.with_extension("parcial");
@@ -115,6 +220,45 @@ pub fn install(
     let _ = fs::remove_file(&weights);
     let _ = fs::remove_file(&partial);
     result
+}
+
+/// Baixa os arquivos para uma pasta que só recebe o nome final quando estiver completa.
+/// Os que terminarem são aproveitados se a internet cair no meio.
+fn download_all(
+    model: Transcriber,
+    target: &Path,
+    progress: &mut dyn FnMut(f64) -> Result<()>,
+) -> Result<()> {
+    let (url, files) = lyrics_files(model);
+    let total = Package::Lyrics(model).bytes() as f64;
+    let folder = target.with_extension("parcial");
+    fs::create_dir_all(&folder)?;
+    let mut done = 0;
+    for file in &files {
+        let path = folder.join(file.name);
+        if path.is_file() {
+            done += file.bytes;
+            progress(done as f64 / total)?;
+            continue;
+        }
+        let partial = path.with_extension("baixando");
+        let result = musie_net::download(
+            &format!("{url}/{}", file.path),
+            file.sha256,
+            &partial,
+            &mut |count| {
+                done += count;
+                progress((done as f64 / total).min(1.0))
+            },
+        );
+        if result.is_err() {
+            let _ = fs::remove_file(&partial);
+        }
+        result.context("não foi possível baixar o modelo")?;
+        fs::rename(&partial, &path)?;
+    }
+    fs::rename(&folder, target)?;
+    Ok(())
 }
 
 fn assemble(
@@ -221,7 +365,10 @@ mod tests {
     #[test]
     fn recipes_are_valid() {
         for package in Package::ESSENTIAL.into_iter().chain(Package::OPTIONAL) {
-            let mut kit = ZipArchive::new(Cursor::new(package.recipe())).unwrap();
+            let Some(recipe) = package.recipe() else {
+                continue;
+            };
+            let mut kit = ZipArchive::new(Cursor::new(recipe)).unwrap();
             let recipe: Recipe =
                 serde_json::from_reader(kit.by_name("recipe.json").unwrap()).unwrap();
             let graph: u64 = recipe

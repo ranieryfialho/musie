@@ -1,10 +1,29 @@
-import type { Chord, Key, Quality, Stem } from "./api";
+import type { Chord, Key, ModelInfo, Quality, Stem } from "./api";
 
 export const STEM_NAMES: Record<Stem, string> = {
   vocals: "Voz",
   drums: "Bateria",
   bass: "Baixo",
   other: "Outros",
+};
+
+export const MODEL_NAMES: Record<ModelInfo["name"], string> = {
+  htdemucs: "Separação das faixas",
+  beats: "Batidas e compassos",
+  chords: "Acordes e tom",
+  graphics: "Uso da placa de vídeo",
+  "whisper-small": "Letra",
+  "scnet-xl": "Separação em alta qualidade",
+  "whisper-turbo": "Letra em alta qualidade",
+};
+export const MODEL_HINTS: Record<ModelInfo["name"], string> = {
+  htdemucs: "Separa voz, bateria, baixo e outros.",
+  beats: "Marca o metrônomo e o BPM.",
+  chords: "Reconhece os acordes de cada música.",
+  graphics: "Acelera a separação.",
+  "whisper-small": "Reconhece o que é cantado.",
+  "scnet-xl": "Voz e bateria mais limpas, mas bem mais lenta.",
+  "whisper-turbo": "Erra menos palavras, mas bem mais lenta.",
 };
 
 export function time(seconds: number): string {

@@ -28,6 +28,8 @@ struct App {
     current: Mutex<Option<String>>,
     /// Cancela o reconhecimento de letra em andamento.
     transcription: Mutex<Arc<AtomicBool>>,
+    /// Cancela o download pedido na tela de modelos.
+    download_cancelled: AtomicBool,
 }
 
 /// Erro em texto, pronto para ser mostrado na interface.
@@ -78,6 +80,9 @@ fn open_song(app: State<'_, App>, id: String) -> Answer<OpenedSong> {
 /// Reconhece batidas e acordes de uma música que ainda não passou por isso.
 #[tauri::command(async)]
 fn analyze_song(app: State<'_, App>, id: String) -> Answer<Analysis> {
+    app.library
+        .install(&[Package::Beats, Package::Chords], |_| Ok(()))
+        .map_err(text)?;
     let analysis = app
         .library
         .analyze(&id, &app.tools, &AtomicBool::new(false))
@@ -277,7 +282,10 @@ fn cancel_job(app: State<'_, App>, id: u64) {
 #[derive(Serialize)]
 struct ModelInfo {
     name: &'static str,
+    /// Tamanho do download.
     bytes: u64,
+    /// Espaço ocupado, se estiver instalado.
+    disk: Option<u64>,
     installed: bool,
     optional: bool,
     /// Placa de vídeo encontrada, para o componente que a usa.
@@ -289,6 +297,7 @@ fn models(app: State<'_, App>) -> Vec<ModelInfo> {
     let info = |package: Package, optional| ModelInfo {
         name: package.name(),
         bytes: package.bytes(),
+        disk: app.library.disk_usage(package),
         installed: app.library.installed(package),
         optional,
         card: (package == Package::Graphics)
@@ -313,6 +322,40 @@ fn install_models(handle: AppHandle, app: State<'_, App>, optional: Vec<String>)
             Ok(())
         })
         .map_err(text)
+}
+
+fn package(name: &str) -> Answer<Package> {
+    Package::from_name(name).ok_or_else(|| "modelo desconhecido".into())
+}
+
+/// Baixa um modelo. Devolve `false` se for cancelado.
+#[tauri::command(async)]
+fn install_model(handle: AppHandle, app: State<'_, App>, name: String) -> Answer<bool> {
+    let package = package(&name)?;
+    let cancelled = &app.download_cancelled;
+    cancelled.store(false, Ordering::Relaxed);
+    let mut progress = percent(&handle, "models-progress");
+    let result = app.library.install(&[package], |done| {
+        ensure!(!cancelled.load(Ordering::Relaxed), "cancelado");
+        progress(done);
+        Ok(())
+    });
+    if result.is_err() && cancelled.load(Ordering::Relaxed) {
+        // Só restam os arquivos parciais. Se não der para apagar, o próximo download os aproveita.
+        let _ = app.library.remove_model(package);
+        return Ok(false);
+    }
+    result.map(|()| true).map_err(text)
+}
+
+#[tauri::command]
+fn cancel_model(app: State<'_, App>) {
+    app.download_cancelled.store(true, Ordering::Relaxed);
+}
+
+#[tauri::command(async)]
+fn remove_model(app: State<'_, App>, name: String) -> Answer<()> {
+    app.library.remove_model(package(&name)?).map_err(text)
 }
 
 /// Avisa a tela a cada 1% de avanço.
@@ -374,6 +417,7 @@ fn setup(app: &AppHandle) -> anyhow::Result<App> {
         tools,
         current: Mutex::default(),
         transcription: Mutex::default(),
+        download_cancelled: AtomicBool::new(false),
     })
 }
 
@@ -433,6 +477,9 @@ fn main() {
             cancel_job,
             models,
             install_models,
+            install_model,
+            cancel_model,
+            remove_model,
             export_song,
         ])
         .build(tauri::generate_context!())

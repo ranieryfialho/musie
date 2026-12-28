@@ -8,6 +8,8 @@ Separador de faixas para músicos, em Rust. Tudo roda no seu computador, sem ser
 
 > Em desenvolvimento. Para Windows 10 ou 11 e Linux, em computadores x86_64.
 
+![Player com faixas, letra e acordes](docs/player.png)
+
 - Separa a música em voz, bateria, baixo e outros, em qualidade rápida ou alta
 - Importa arquivos ou links do YouTube e do Spotify
 - Usa a placa de vídeo quando ela for mais rápida, e o processador nos outros casos
@@ -19,6 +21,13 @@ Separador de faixas para músicos, em Rust. Tudo roda no seu computador, sem ser
 - Letra reconhecida na faixa de voz, que acompanha a música e pode ser corrigida
 - Repetição de um trecho
 - Exporta uma faixa ou a mixagem em MP3 ou WAV
+- Tela que mostra o tamanho de cada modelo baixado e permite excluir e baixar de novo
+
+| Biblioteca | Efeitos | Modelos |
+|---|---|---|
+| ![Biblioteca](docs/biblioteca.png) | ![Efeitos por faixa](docs/efeitos.png) | ![Modelos baixados](docs/modelos.png) |
+
+As músicas das imagens são fictícias.
 
 ## Instalar
 
@@ -27,7 +36,7 @@ Baixe o arquivo do seu sistema em [Releases](https://github.com/ranieryfialho/mu
 assinatura digital, então o Windows mostra um aviso na primeira vez: escolha "Mais informações" e "Executar assim mesmo".
 
 Para publicar uma versão, atualize `version` em `apps/desktop/src-tauri/tauri.conf.json` e envie a tag:
-`git tag v0.1.0 && git push origin v0.1.0`. O GitHub compila, testa e publica os três arquivos.
+`git tag v0.2.0 && git push origin v0.2.0`. O GitHub compila, testa e publica os três arquivos.
 
 ## Preparar para desenvolver
 
@@ -53,6 +62,9 @@ APPIMAGE_EXTRACT_AND_RUN=1 NO_STRIP=1 npm run bundle   # gera AppImage e .deb em
 O pacote não inclui os modelos. Na primeira abertura, uma tela mostra o que falta e baixa tudo de uma vez (357 MB; os
 modelos de alta qualidade são opcionais). Os pesos vêm do endereço dos próprios autores, e o aplicativo monta os arquivos ONNX e
 confere o resultado. Se a internet cair, os modelos que já terminaram ficam guardados.
+
+O botão "Modelos baixados", na barra lateral, mostra quanto cada modelo ocupa e permite excluir ou baixar um de cada vez.
+Se um modelo excluído fizer falta, o musie baixa de novo sozinho.
 
 Também dá para separar pelo terminal, na raiz do projeto:
 

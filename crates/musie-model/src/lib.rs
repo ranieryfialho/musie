@@ -54,8 +54,11 @@ impl Package {
     };
 
     pub fn from_name(name: &str) -> Option<Self> {
-        let mut all = Self::ESSENTIAL.into_iter().chain(Self::OPTIONAL);
-        all.find(|package| package.name() == name)
+        Self::ESSENTIAL
+            .into_iter()
+            .chain(Self::OPTIONAL)
+            .chain(Self::GRAPHICS)
+            .find(|package| package.name() == name)
     }
 
     pub const fn name(self) -> &'static str {

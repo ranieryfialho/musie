@@ -39,6 +39,9 @@ export const tauriApi: Api = {
   cancelJob: (id) => invoke("cancel_job", { id }),
   models: () => invoke("models"),
   installModels: (optional) => invoke("install_models", { optional }),
+  installModel: (name) => invoke("install_model", { name }),
+  cancelModel: () => invoke("cancel_model"),
+  removeModel: (name) => invoke("remove_model", { name }),
   exportSong: (id, mix, options, target) => invoke("export_song", { id, mix, options, target }),
   pickSongs: async () =>
     (await open({ multiple: true, filters: [{ name: "Áudio", extensions: AUDIO }] })) ?? [],

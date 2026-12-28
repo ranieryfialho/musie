@@ -10,9 +10,9 @@ export function createMock(): Api {
     model: id === "2" ? "scnet-xl" : "htdemucs",
   });
   let songs = [
-    song("1", "Canção de exemplo", "Artista fictício", 214),
+    song("1", "Maré de setembro", "Os Faróis", 214),
     song("2", "Ensaio de sábado", null, 187),
-    song("3", "Um título bem comprido para conferir como a lista corta o texto", "Banda", 305),
+    song("3", "Um título bem comprido para conferir como a lista corta o texto quando a janela é pequena", "Banda de Garagem", 305),
   ];
   const mixes = new Map<string, Mix>();
   const emptyMix = (): Mix => ({
@@ -35,7 +35,7 @@ export function createMock(): Api {
     const beats = Array.from({ length: Math.floor((seconds - 1) / interval) }, (_, index) => {
       const position = index - 2;
       const chord = progression[Math.floor(position / 4) % 4] ?? null;
-      const passing = position % 16 === 15 ? ({ root: 10, quality: "half_dim7" } as const) : chord;
+      const passing = position % 16 === 15 ? ({ root: 0, quality: "dominant7" } as const) : chord;
       return { time: 0.6 + index * interval, downbeat: position >= 0 && position % 4 === 0, chord: passing };
     });
     return { bpm: 112, key: { tonic: 5, minor: false }, beats };
@@ -58,14 +58,19 @@ export function createMock(): Api {
   };
   const installed = !location.search.includes("sem-modelo");
   let models: ModelInfo[] = [
-    { name: "htdemucs", bytes: 84_141_911, installed, optional: false, card: null },
-    { name: "beats", bytes: 8_451_101, installed, optional: false, card: null },
-    { name: "chords", bytes: 12_229_576, installed, optional: false, card: null },
-    { name: "whisper-small", bytes: 251_516_681, installed, optional: false, card: null },
-    { name: "graphics", bytes: 18_122_790, installed: installed && !location.search.includes("placa-nova"), optional: false, card: "NVIDIA GeForce RTX 3060" },
-    { name: "scnet-xl", bytes: 214_000_000, installed: false, optional: true, card: null },
-    { name: "whisper-turbo", bytes: 1_087_361_337, installed: false, optional: true, card: null },
+    { name: "htdemucs", bytes: 84_141_911, disk: null, installed, optional: false, card: null },
+    { name: "beats", bytes: 8_451_101, disk: null, installed, optional: false, card: null },
+    { name: "chords", bytes: 12_229_576, disk: null, installed, optional: false, card: null },
+    { name: "whisper-small", bytes: 251_516_681, disk: null, installed, optional: false, card: null },
+    { name: "graphics", bytes: 18_122_790, disk: null, installed: installed && !location.search.includes("placa-nova"), optional: false, card: "NVIDIA GeForce RTX 3060" },
+    { name: "scnet-xl", bytes: 214_000_000, disk: null, installed: false, optional: true, card: null },
+    { name: "whisper-turbo", bytes: 1_087_361_337, disk: null, installed: false, optional: true, card: null },
   ];
+  models = models.map((model) => ({ ...model, disk: model.installed ? model.bytes : null }));
+  let cancelled = false;
+  const setInstalled = (name: string, installed: boolean) => {
+    models = models.map((model) => (model.name === name ? { ...model, installed, disk: installed ? model.bytes : null } : model));
+  };
   const lyrics = new Map<string, Lyrics>();
   let transcribing = 0;
   const example = (): Lyrics => ({
@@ -74,7 +79,13 @@ export function createMock(): Api {
     lines: Array.from({ length: 30 }, (_, index) => ({
       start: 8 + index * 6,
       end: 13 + index * 6,
-      text: ["Esta é uma linha de exemplo", "Outra linha, um pouco mais comprida, para ver onde o texto quebra", "E mais uma"][index % 3] ?? "",
+      text: [
+        "Deixei a janela aberta",
+        "Pra maré de setembro entrar",
+        "O rádio toca baixinho uma canção que eu ainda não sei cantar",
+        "E a rua inteira dança",
+        "Quando o farol vem chamar",
+      ][index % 5] ?? "",
     })),
   });
   if (!location.search.includes("sem-letra")) lyrics.set("1", example());
@@ -82,7 +93,7 @@ export function createMock(): Api {
   let toolsReady = false;
   const pause = (milliseconds: number) => new Promise((done) => setTimeout(done, milliseconds));
   const demoJobs: Job[] = [
-    { id: 1, title: "Música nova", status: "running", stage: "Separando as faixas", progress: 0.42, remaining: 380, model: "scnet-xl", error: null },
+    { id: 1, title: "Última estação", status: "running", stage: "Separando as faixas", progress: 0.42, remaining: 380, model: "scnet-xl", error: null },
   ];
 
   return {
@@ -124,10 +135,17 @@ export function createMock(): Api {
       return Uint8Array.from({ length: length * 4 }, (_, i) => {
         const stem = Math.floor(i / length);
         const t = (i % length) / 50;
-        const section = 0.55 + 0.45 * Math.sin(t / 14 + stem);
-        const beat = stem === 1 ? Math.exp(-((t * 2) % 1) * 5) : 0.6 + 0.4 * Math.sin(t * (3 + stem));
-        const rest = stem === 0 && t % 52 < 14 ? 0.03 : 1;
-        return 230 * section * beat * rest * (0.7 + 0.3 * Math.abs(Math.sin(i * 12.9)));
+        const noise = (seed: number) => Math.abs((Math.sin(seed * 127.1 + stem * 311.7) * 43758.5) % 1);
+        // Partes de 17 s com intensidades diferentes, como verso e refrão.
+        const section = [0.45, 0.6, 0.95, 0.55, 0.7, 1][Math.floor(t / 17) % 6] ?? 1;
+        const beat = (t * 112) / 60;
+        const shape = [
+          t % 52 < 9 ? 0.03 : Math.sin(((t % 3.4) / 3.4) * Math.PI) * (0.4 + 0.6 * noise(Math.floor(t * 4))),
+          Math.exp(-(beat % 1) * 4) * (Math.floor(beat) % 2 ? 1 : 0.7),
+          (0.55 + 0.45 * noise(Math.floor(beat))) * Math.exp(-(beat % 1) * 0.9),
+          0.45 + 0.4 * noise(Math.floor(beat / 2)),
+        ][stem] ?? 0;
+        return 240 * section * shape * (0.7 + 0.3 * noise(i));
       });
     },
     removeSong: async (id) => {
@@ -193,6 +211,16 @@ export function createMock(): Api {
       }
       models = models.map((model) => ({ ...model, installed: model.installed || !model.optional || optional.includes(model.name) }));
     },
+    installModel: async (name) => {
+      cancelled = false;
+      await pause(3000);
+      if (!cancelled) setInstalled(name, true);
+      return !cancelled;
+    },
+    cancelModel: async () => {
+      cancelled = true;
+    },
+    removeModel: async (name) => setInstalled(name, false),
     exportSong: async () => {},
     pickSongs: async () => [],
     pickTarget: async (name) => name,

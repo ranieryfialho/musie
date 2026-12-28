@@ -126,7 +126,10 @@ export type Model = "htdemucs" | "scnet-xl";
 /** Modelo que o aplicativo baixa. */
 export interface ModelInfo {
   name: Model | Transcriber | "beats" | "chords" | "graphics";
+  /** Tamanho do download. */
   bytes: number;
+  /** Espaço ocupado, se estiver instalado. */
+  disk: number | null;
   installed: boolean;
   optional: boolean;
   /** Placa de vídeo encontrada, só em `graphics`. */
@@ -213,6 +216,11 @@ export interface Api {
   models(): Promise<ModelInfo[]>;
   /** Instala os necessários que faltarem e os opcionais escolhidos. */
   installModels(optional: ModelInfo["name"][]): Promise<void>;
+  /** Um de cada vez. `false` se for cancelado. */
+  installModel(name: ModelInfo["name"]): Promise<boolean>;
+  cancelModel(): Promise<void>;
+  /** Falha se algum modelo estiver em uso. */
+  removeModel(name: ModelInfo["name"]): Promise<void>;
   exportSong(id: string, mix: Mix, options: ExportOptions, target: string): Promise<void>;
   pickSongs(): Promise<string[]>;
   pickTarget(name: string): Promise<string | null>;

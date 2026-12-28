@@ -20,6 +20,9 @@ const NEW: &str = "nova";
 /// Faixas substituídas, à espera de serem apagadas.
 const OLD: &str = "antiga";
 
+/// Modelos excluídos, à espera de serem apagados.
+const DISCARDED: &str = "excluido";
+
 /// Arquivos externos de que a separação precisa.
 #[derive(Clone, Debug)]
 pub struct Tools {
@@ -61,6 +64,7 @@ impl Library {
         fs::create_dir_all(root.join("songs"))
             .with_context(|| format!("não foi possível criar {}", root.display()))?;
         recover(&root.join("songs"))?;
+        clear_discarded(&root.join("models"));
         let store = Mutex::new(Store::open(&root.join("library.db"))?);
         Ok(Self {
             root: root.to_owned(),
@@ -108,6 +112,38 @@ impl Library {
 
     pub fn installed(&self, package: Package) -> bool {
         self.model_path(package).exists()
+    }
+
+    /// Espaço ocupado por um modelo; `None` se não estiver instalado.
+    pub fn disk_usage(&self, package: Package) -> Option<u64> {
+        disk_usage(&self.model_path(package)).ok()
+    }
+
+    /// Apaga um modelo. Falha se algum estiver sendo baixado ou usado.
+    pub fn remove_model(&self, package: Package) -> Result<()> {
+        let idle = |lock| match lock {
+            Err(TryLockError::WouldBlock) => None,
+            Err(TryLockError::Poisoned(error)) => Some(error.into_inner()),
+            Ok(guard) => Some(guard),
+        };
+        let _guards = [&self.installing, &self.working, &self.analyzing]
+            .into_iter()
+            .map(|lock| idle(lock.try_lock()))
+            .collect::<Option<Vec<_>>>()
+            .context("os modelos estão em uso agora. Espere a tarefa terminar e tente de novo")?;
+        let path = self.model_path(package);
+        // O que sobrou de um download interrompido também ocupa espaço.
+        let _ = erase(&path.with_extension("parcial"));
+        if !path.exists() {
+            return Ok(());
+        }
+        // Mudar o nome antes evita que uma pasta apagada pela metade pareça instalada.
+        let discarded = path.with_extension(DISCARDED);
+        erase(&discarded)?;
+        insist(|| fs::rename(&path, &discarded)).context("não foi possível excluir o modelo")?;
+        // Se falhar, apaga na próxima abertura.
+        let _ = insist(|| erase(&discarded));
+        Ok(())
     }
 
     /// Baixa e instala os modelos que faltarem, um por vez. Os que terminarem ficam,
@@ -402,6 +438,41 @@ impl Library {
     }
 }
 
+fn disk_usage(path: &Path) -> io::Result<u64> {
+    let metadata = fs::metadata(path)?;
+    if !metadata.is_dir() {
+        return Ok(metadata.len());
+    }
+    fs::read_dir(path)?
+        .map(|entry| disk_usage(&entry?.path()))
+        .sum()
+}
+
+/// Apaga um arquivo ou uma pasta, se existir.
+fn erase(path: &Path) -> io::Result<()> {
+    let result = if path.is_dir() {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    };
+    match result {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// Termina de apagar os modelos excluídos que ainda estavam abertos.
+fn clear_discarded(models: &Path) {
+    let Ok(entries) = fs::read_dir(models) else {
+        return;
+    };
+    for path in entries.flatten().map(|entry| entry.path()) {
+        if path.extension().is_some_and(|name| name == DISCARDED) {
+            let _ = erase(&path);
+        }
+    }
+}
+
 /// Repete por alguns segundos se o arquivo estiver em uso, o que no Windows impede
 /// mudar o nome ou apagar.
 fn insist<T>(action: impl Fn() -> io::Result<T>) -> io::Result<T> {
@@ -438,6 +509,36 @@ fn recover(songs: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_removed_model_frees_its_space() {
+        let root = std::env::temp_dir().join(format!("musie-models-{}", std::process::id()));
+        let library = Library::open(&root).unwrap();
+        let (file, folder) = (Package::Beats, Package::Lyrics(Transcriber::Small));
+        fs::create_dir_all(library.model_path(folder)).unwrap();
+        fs::write(library.model_path(folder).join("a"), "123").unwrap();
+        fs::write(library.model_path(folder).join("b"), "45").unwrap();
+        fs::write(library.model_path(file), "1234").unwrap();
+        fs::write(root.join("models/chords.excluido"), "resto").unwrap();
+        assert_eq!(library.disk_usage(folder), Some(5));
+        assert_eq!(library.disk_usage(file), Some(4));
+
+        let working = library.working.lock().unwrap();
+        assert!(library.remove_model(file).is_err());
+        assert!(library.installed(file));
+        drop(working);
+
+        library.remove_model(file).unwrap();
+        library.remove_model(folder).unwrap();
+        library.remove_model(folder).unwrap();
+        assert_eq!(library.disk_usage(file), None);
+        assert!(!library.installed(folder));
+        drop(library);
+        drop(Library::open(&root).unwrap());
+        let left = fs::read_dir(root.join("models")).unwrap().count();
+        fs::remove_dir_all(&root).unwrap();
+        assert_eq!(left, 0);
+    }
 
     #[test]
     fn an_interrupted_swap_is_undone() {

@@ -1,21 +1,7 @@
 import { Check, Download } from "lucide-react";
 import { useEffect, useState } from "react";
 import { type ModelInfo, api } from "./api";
-import { megabytes, message } from "./format";
-
-const NAMES: Record<ModelInfo["name"], string> = {
-  htdemucs: "Separação das faixas",
-  beats: "Batidas e compassos",
-  chords: "Acordes e tom",
-  graphics: "Uso da placa de vídeo",
-  "whisper-small": "Letra",
-  "scnet-xl": "Separação em alta qualidade",
-  "whisper-turbo": "Letra em alta qualidade",
-};
-const HINTS: Partial<Record<ModelInfo["name"], string>> = {
-  "scnet-xl": "Voz e bateria mais limpas, mas bem mais lenta.",
-  "whisper-turbo": "Erra menos palavras, mas bem mais lenta.",
-};
+import { MODEL_HINTS, MODEL_NAMES, megabytes, message } from "./format";
 
 const size = (models: ModelInfo[]) => models.reduce((total, { bytes }) => total + bytes, 0);
 
@@ -64,7 +50,7 @@ export function Setup({ models, onChange, onSkip }: Props) {
           {essential.map(({ name, bytes, installed, card }) => (
             <li key={name}>
               <span>
-                {NAMES[name]}
+                {MODEL_NAMES[name]}
                 {card && <small>{card}</small>}
               </span>
               {installed ? (
@@ -90,9 +76,9 @@ export function Setup({ models, onChange, onSkip }: Props) {
             />
             <span>
               <strong>
-                {NAMES[name]} ({megabytes(bytes)})
+                {MODEL_NAMES[name]} ({megabytes(bytes)})
               </strong>
-              <small>{HINTS[name]}</small>
+              <small>{MODEL_HINTS[name]}</small>
             </span>
           </label>
         ))}

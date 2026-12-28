@@ -6,7 +6,7 @@ mod spectrum;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
-use musie_domain::{Model, Stem};
+use musie_domain::{Model, Place, Refusal, Stem};
 
 use runner::{Input, Loaded, Loader, Runner};
 use spectrum::Spectrum;
@@ -38,7 +38,7 @@ pub struct Separator {
 pub struct Progress {
     pub completed: usize,
     pub total: usize,
-    pub on_graphics: bool,
+    pub place: Place,
 }
 
 impl Separator {
@@ -96,23 +96,27 @@ impl Separator {
         let mut weights = vec![0.0f32; length];
 
         let total = length.div_ceil(stride);
-        let mut report = |completed, on_graphics| {
+        let mut report = |completed, place| {
             progress(Progress {
                 completed,
                 total,
-                on_graphics,
+                place,
             });
         };
         let loader = &self.loader;
         let mut runner = Runner::new(|| loader.processor())?;
-        report(0, false);
+        report(0, Place::Processor);
         if let Some(library) = &self.graphics
             && total >= MIN_SEGMENTS_FOR_GRAPHICS
         {
             match loader.graphics(library) {
                 Ok(device) => runner.try_graphics(device),
-                Err(error) => eprintln!("sem placa de vídeo: {error:#}"),
+                Err(error) => {
+                    eprintln!("sem placa de vídeo: {error:#}");
+                    runner.refuse(Refusal::Failed);
+                }
             }
+            report(0, runner.place());
         }
         for index in 0..total {
             let offset = index * stride;
@@ -132,7 +136,7 @@ impl Separator {
             for (i, value) in weights[offset..offset + size].iter_mut().enumerate() {
                 *value += weight(i, segment_size);
             }
-            report(index + 1, runner.on_graphics());
+            report(index + 1, runner.place());
         }
 
         for channel in output.iter_mut().flatten() {

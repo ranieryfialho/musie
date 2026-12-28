@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
-use musie_domain::Model;
+use musie_domain::{Model, Place, Refusal};
 use ort::environment::Environment;
 use ort::memory::DeviceType;
 use ort::session::Session;
@@ -17,6 +17,20 @@ use ort::value::TensorRef;
 
 const NO_CARD: &str = "nenhuma placa compatível";
 const PROVIDER: &str = "WebGpuExecutionProvider";
+
+/// Camadas LSTM do SCNet, que calculam um passo por vez. Na placa são três vezes mais
+/// lentas que no processador e esgotam 8 GB de memória de vídeo.
+fn steps_on_processor(model: Model) -> Option<String> {
+    let names = || (1..16).map(|index| format!("\nnode_lstm_{index}__2"));
+    match model {
+        Model::Htdemucs => None,
+        Model::ScnetXl => Some(
+            std::iter::once("node_lstm__2".to_owned())
+                .chain(names())
+                .collect(),
+        ),
+    }
+}
 
 /// Diferença aceita entre a placa e o processador, em fração da energia. É a
 /// proporção de 40 dB: inaudível, e bem acima do arredondamento.
@@ -56,6 +70,7 @@ pub struct Runner<D, L> {
     load_processor: L,
     processor: Option<D>,
     graphics: Graphics<D>,
+    place: Place,
 }
 
 impl<D: Device, L: FnMut() -> Result<D>> Runner<D, L> {
@@ -64,15 +79,27 @@ impl<D: Device, L: FnMut() -> Result<D>> Runner<D, L> {
             processor: Some(load_processor()?),
             load_processor,
             graphics: Graphics::Off,
+            place: Place::Processor,
         })
     }
 
     pub fn try_graphics(&mut self, device: D) {
         self.graphics = Graphics::Untested(device);
+        self.place = Place::Testing;
     }
 
-    pub fn on_graphics(&self) -> bool {
-        matches!(self.graphics, Graphics::Chosen(_))
+    pub fn refuse(&mut self, reason: Refusal) {
+        self.graphics = Graphics::Off;
+        self.place = Place::Refused(reason);
+    }
+
+    pub fn place(&self) -> Place {
+        self.place
+    }
+
+    fn failed(&mut self, error: &anyhow::Error) {
+        eprintln!("a placa de vídeo falhou; usando o processador: {error:#}");
+        self.refuse(reason(error));
     }
 
     pub fn run(&mut self, input: Input) -> Result<Output> {
@@ -86,8 +113,8 @@ impl<D: Device, L: FnMut() -> Result<D>> Runner<D, L> {
                     Ok(output) if similar(&expected, &output) => {
                         self.graphics = Graphics::Correct(device, limit);
                     }
-                    Ok(_) => eprintln!("a placa de vídeo errou o resultado; usando o processador"),
-                    Err(error) => report(&error),
+                    Ok(_) => self.refuse(Refusal::Wrong),
+                    Err(error) => self.failed(&error),
                 }
                 Ok(expected)
             }
@@ -97,12 +124,16 @@ impl<D: Device, L: FnMut() -> Result<D>> Runner<D, L> {
                     Ok(output) => {
                         if started.elapsed() < limit {
                             self.graphics = Graphics::Chosen(device);
+                            self.place = Place::Graphics;
                             self.processor = None;
+                        } else {
+                            self.refuse(Refusal::Slower);
                         }
                         Ok(output)
                     }
                     Err(error) => {
-                        report(&error);
+                        self.failed(&error);
+                        drop(device);
                         self.on_processor(input)
                     }
                 }
@@ -113,7 +144,7 @@ impl<D: Device, L: FnMut() -> Result<D>> Runner<D, L> {
                     Ok(output)
                 }
                 Err(error) => {
-                    report(&error);
+                    self.failed(&error);
                     drop(device);
                     self.on_processor(input)
                 }
@@ -130,8 +161,16 @@ impl<D: Device, L: FnMut() -> Result<D>> Runner<D, L> {
     }
 }
 
-fn report(error: &anyhow::Error) {
-    eprintln!("a placa de vídeo falhou; usando o processador: {error:#}");
+/// Quando falta memória, o componente não diz isso no erro: só reclama depois, do
+/// bloco que não conseguiu reservar.
+fn reason(error: &anyhow::Error) -> Refusal {
+    let text = format!("{error:#}").to_lowercase();
+    let signs = ["invalid buffer", "out_of_device_memory", "out of memory"];
+    if signs.iter().any(|sign| text.contains(sign)) {
+        Refusal::Memory
+    } else {
+        Refusal::Failed
+    }
 }
 
 fn checked(device: &mut impl Device, input: Input) -> Result<Output> {
@@ -230,10 +269,13 @@ impl Loader {
                 format!("{NO_CARD}; encontrado: {}", found.join(", "))
             })?;
         // Em notebooks com duas placas, a mais rápida.
-        let options = [(
+        let mut options = vec![(
             format!("{PROVIDER}.powerPreference"),
             "high-performance".to_owned(),
         )];
+        if let Some(names) = steps_on_processor(self.model) {
+            options.push((format!("{PROVIDER}.forceCpuNodeNames"), names));
+        }
         self.load(|builder| {
             Ok(builder
                 .with_devices([device], Some(&options))
@@ -290,7 +332,7 @@ mod tests {
     }
 
     /// Resultado de quatro trechos e se terminou na placa. O processador sempre devolve 1.
-    fn separate(graphics: Fake, processor_delay: u64) -> (Vec<f32>, bool) {
+    fn separate(graphics: Fake, processor_delay: u64) -> (Vec<f32>, Place) {
         let mut runner = Runner::new(|| Ok(Fake(vec![Some(1.0)], processor_delay))).unwrap();
         runner.try_graphics(graphics);
         let input = Input {
@@ -302,31 +344,35 @@ mod tests {
         let values = (0..4)
             .map(|_| runner.run(input).unwrap().spectrum[0])
             .collect();
-        (values, runner.on_graphics())
+        (values, runner.place())
     }
 
     const ALMOST: f32 = 1.001;
 
     #[test]
     fn chooses_a_fast_and_correct_card() {
-        let (values, graphics) = separate(Fake(vec![Some(ALMOST)], 0), 60);
+        let (values, place) = separate(Fake(vec![Some(ALMOST)], 0), 60);
         assert_eq!(values, [1.0, ALMOST, ALMOST, ALMOST]);
-        assert!(graphics);
+        assert_eq!(place, Place::Graphics);
     }
 
     #[test]
     fn refuses_a_slow_card() {
-        let (values, graphics) = separate(Fake(vec![Some(ALMOST)], 40), 0);
+        let (values, place) = separate(Fake(vec![Some(ALMOST)], 40), 0);
         assert_eq!(values, [1.0, ALMOST, 1.0, 1.0]);
-        assert!(!graphics);
+        assert_eq!(place, Place::Refused(Refusal::Slower));
     }
 
     #[test]
     fn refuses_a_card_that_returns_noise() {
-        for wrong in [Some(1.2), Some(f32::NAN), None] {
-            let (values, graphics) = separate(Fake(vec![wrong], 0), 60);
+        for (wrong, reason) in [
+            (Some(1.2), Refusal::Wrong),
+            (Some(f32::NAN), Refusal::Wrong),
+            (None, Refusal::Failed),
+        ] {
+            let (values, place) = separate(Fake(vec![wrong], 0), 60);
             assert_eq!(values, [1.0; 4]);
-            assert!(!graphics);
+            assert_eq!(place, Place::Refused(reason));
         }
     }
 
@@ -334,10 +380,17 @@ mod tests {
     fn a_card_that_fails_midway_does_not_lose_the_song() {
         for wrong in [Some(f32::NAN), None] {
             let good = Some(ALMOST);
-            let (values, graphics) = separate(Fake(vec![good, good, wrong], 0), 60);
+            let (values, place) = separate(Fake(vec![good, good, wrong], 0), 60);
             assert_eq!(values, [1.0, ALMOST, 1.0, 1.0]);
-            assert!(!graphics);
+            assert_eq!(place, Place::Refused(Refusal::Failed));
         }
+    }
+
+    #[test]
+    fn recognizes_lack_of_memory() {
+        let error = "WebGPU error scope failed. type=2. [Invalid Buffer (unlabeled)] is invalid";
+        assert_eq!(reason(&anyhow::anyhow!(error)), Refusal::Memory);
+        assert_eq!(reason(&anyhow::anyhow!("device lost")), Refusal::Failed);
     }
 
     #[test]

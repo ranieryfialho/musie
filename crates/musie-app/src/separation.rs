@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use musie_domain::{
-    Analysis, AnalysisRequest, Lyrics, SeparationRequest, StemFile, TranscriptionRequest,
-    WorkerEvent, WorkerRequest,
+    Analysis, AnalysisRequest, Lyrics, Place, Refusal, SeparationRequest, StemFile,
+    TranscriptionRequest, WorkerEvent, WorkerRequest,
 };
 
 const SIMULATED_CARDS: &str = "VK_LOADER_DRIVERS_DISABLE";
@@ -44,7 +44,13 @@ pub fn separate(
             graphics: None,
             ..staged
         });
-        result = run(worker, &request_to_worker, cancelled, &mut on_event);
+        result = run(worker, &request_to_worker, cancelled, &mut |event| {
+            let mut event = event.clone();
+            if let WorkerEvent::Separating { place, .. } = &mut event {
+                *place = Place::Refused(Refusal::Failed);
+            }
+            on_event(&event);
+        });
     }
     let event = result?;
     match event {

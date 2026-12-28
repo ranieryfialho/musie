@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Result, ensure};
 use musie_app::{Imported, Library, Origin, Tools};
-use musie_domain::{Model, WorkerEvent};
+use musie_domain::{Model, Place, WorkerEvent};
 use musie_import::{Downloaded, Toolbox};
 use musie_model::Package;
 use serde::Serialize;
@@ -296,7 +296,8 @@ fn steps(stage: &'static str, start: f64, report: Report) -> impl FnMut(f64) {
 
 /// Converte o andamento da separação para o que resta da barra a partir de `start`.
 fn separation(start: f64, report: Report) -> impl FnMut(&WorkerEvent) {
-    let mut began = Instant::now();
+    // A placa de vídeo muda o ritmo, então a conta recomeça quando o lugar muda.
+    let (mut began, mut first, mut last) = (Instant::now(), 0, Place::Processor);
     move |event| {
         let mut remaining = None;
         let (stage, progress) = match event {
@@ -305,22 +306,18 @@ fn separation(start: f64, report: Report) -> impl FnMut(&WorkerEvent) {
             WorkerEvent::Separating {
                 completed,
                 total,
-                graphics,
+                place,
             } => {
-                if *completed == 0 {
-                    began = Instant::now();
+                if *completed == 0 || *place != last {
+                    (began, first, last) = (Instant::now(), *completed, *place);
                 } else {
                     let left = total.saturating_sub(*completed) as f64;
-                    let seconds = began.elapsed().as_secs_f64() / *completed as f64 * left;
+                    let seconds =
+                        began.elapsed().as_secs_f64() / (*completed - first).max(1) as f64 * left;
                     remaining = Some(seconds as u64);
                 }
                 let share = *completed as f64 / (*total).max(1) as f64;
-                let stage = if *graphics {
-                    "Separando na placa de vídeo"
-                } else {
-                    "Separando as faixas"
-                };
-                (stage, 0.05 + 0.9 * share)
+                (place.label(), 0.05 + 0.9 * share)
             }
             WorkerEvent::Writing => ("Salvando", 0.96),
             _ => return,

@@ -65,7 +65,7 @@ fn separate(request: &SeparationRequest) -> Result<(Vec<StemFile>, u64)> {
         emit(&WorkerEvent::Separating {
             completed: progress.completed,
             total: progress.total,
-            graphics: progress.on_graphics,
+            place: progress.place,
         });
     })?;
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, type Job, type Model, type ModelInfo, type Playlist, type Song } from "./api";
+import { api, type Job, type ModelInfo, type Plan, type Playlist, type Song } from "./api";
 import { message } from "./format";
 import { Library, type Tab } from "./Library";
 import { LinkDialog } from "./LinkDialog";
@@ -8,6 +8,7 @@ import { Player } from "./Player";
 import { PlaylistPage } from "./Playlists";
 import { Setup } from "./Setup";
 import { Sidebar } from "./Sidebar";
+import { UpdateNotice } from "./UpdateNotice";
 
 export function App() {
   const [songs, setSongs] = useState<Song[] | null>(null);
@@ -28,12 +29,16 @@ export function App() {
   );
   const [skipped, setSkipped] = useState(false);
   const [dropping, setDropping] = useState(false);
-  const [model, setModel] = useState<Model>(() =>
-    localStorage.getItem("modelo") === "scnet-xl" ? "scnet-xl" : "htdemucs",
-  );
+  const [plan, setPlan] = useState<Plan>(() => ({
+    model: localStorage.getItem("modelo") === "scnet-xl" ? "scnet-xl" : "htdemucs",
+    split: localStorage.getItem("seis-faixas") === "sim",
+  }));
   const [version, setVersion] = useState(0);
   const [link, setLink] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [update, setUpdate] = useState<string | null>(null);
+  // Sem internet, a busca automática falha calada.
+  useEffect(() => void api.checkUpdate().then(setUpdate, () => {}), []);
 
   const missing =
     models?.filter(({ name, optional, installed }) => !optional && !installed && !removed.includes(name)) ?? [];
@@ -48,9 +53,12 @@ export function App() {
 
   const latest = useRef({ current, songs });
   latest.current = { current, songs };
-  const chosen = useRef(model);
-  chosen.current = model;
-  useEffect(() => localStorage.setItem("modelo", model), [model]);
+  const chosen = useRef(plan);
+  chosen.current = plan;
+  useEffect(() => {
+    localStorage.setItem("modelo", plan.model);
+    localStorage.setItem("seis-faixas", plan.split ? "sim" : "não");
+  }, [plan]);
   useEffect(() => localStorage.setItem("modelos-excluidos", removed.join(",")), [removed]);
 
   useEffect(() => {
@@ -63,7 +71,8 @@ export function App() {
         // Se a música aberta foi refeita, reabre para tocar as faixas novas.
         const { current, songs } = latest.current;
         const before = songs?.find(({ id }) => id === song.id);
-        if (song.id === current?.id && before?.model !== song.model) setVersion((value) => value + 1);
+        const changed = before?.model !== song.model || before.split !== song.split;
+        if (song.id === current?.id && changed) setVersion((value) => value + 1);
       }),
       api.onDrop(({ over, paths }) => {
         setDropping(over);
@@ -123,7 +132,7 @@ export function App() {
       setNotice(`Escolha de novo o arquivo de “${song.title}” para refazer as faixas.`);
       const paths = await api.pickSongs();
       setNotice(null);
-      if (paths.length) await api.importSongs(paths, "scnet-xl");
+      if (paths.length) await api.importSongs(paths, { model: "scnet-xl", split: song.split });
     } catch (error) {
       report(error);
     }
@@ -159,7 +168,7 @@ export function App() {
   const importFiles = () => {
     api
       .pickSongs()
-      .then((paths) => (paths.length ? api.importSongs(paths, model) : undefined))
+      .then((paths) => (paths.length ? api.importSongs(paths, plan) : undefined))
       .catch(report);
   };
 
@@ -187,6 +196,7 @@ export function App() {
           id={current.id}
           mini={!expanded}
           autoplay={current.autoplay}
+          splitting={jobs.find((job) => job.song === current.id && job.status !== "failed") ?? null}
           onPrevious={goTo(order[place - 1])}
           onNext={goTo(order[place + 1])}
           onBack={() => setExpanded(false)}
@@ -204,6 +214,7 @@ export function App() {
           onInstall={installModel}
           onCancel={() => void api.cancelModel().catch(report)}
           onRemove={removeModel}
+          onUpdate={setUpdate}
         />
       ) : missing.length > 0 && !skipped ? (
         <Setup models={models} onChange={checkModels} onSkip={ready || songs?.length ? () => setSkipped(true) : undefined} />
@@ -222,7 +233,7 @@ export function App() {
             // Se já era ela, recomeça.
             setVersion((value) => value + 1);
           }}
-          onResume={() => then(api.resumePlaylist(playlist.id, model))}
+          onResume={() => then(api.resumePlaylist(playlist.id, plan))}
           onPause={() => then(api.pausePlaylist(playlist.id))}
           onRename={(name) => then(api.renamePlaylist(playlist.id, name))}
           onRemove={(songs) => void removePlaylist(playlist.id, songs)}
@@ -241,8 +252,8 @@ export function App() {
           onOpen={(id) => open(id, null)}
           onImport={importFiles}
           onLink={() => setLink("")}
-          model={model}
-          onModel={setModel}
+          plan={plan}
+          onPlan={setPlan}
           onImprove={improve}
           onCancel={(id) => void api.cancelJob(id).catch(report)}
           onRemove={async (id) => {
@@ -254,7 +265,7 @@ export function App() {
       {link !== null && (
         <LinkDialog
           initial={link}
-          model={model}
+          plan={plan}
           onClose={() => setLink(null)}
           onPlaylist={(id) => {
             refresh();
@@ -266,6 +277,13 @@ export function App() {
         />
       )}
       {dropping && <div className="drop">Solte para separar as faixas</div>}
+      {update && !notice && (
+        <UpdateNotice
+          version={update}
+          busy={jobs.some((job) => job.status !== "failed")}
+          onClose={() => setUpdate(null)}
+        />
+      )}
       {notice && (
         <div className="notice" role="alert">
           <span>{notice}</span>

@@ -1,5 +1,5 @@
 //! Componente WebGPU do ONNX Runtime, publicado pela Microsoft. Usa o Direct3D 12
-//! no Windows e o Vulkan no Linux, então serve para NVIDIA, AMD e Intel.
+//! no Windows, o Vulkan no Linux e o Metal no macOS, então serve para qualquer marca.
 
 use std::fs::{self, File};
 use std::path::Path;
@@ -12,6 +12,8 @@ pub const FOLDER: &str = "webgpu-0.6.0";
 
 pub const LIBRARY: &str = if cfg!(windows) {
     "onnxruntime_providers_webgpu.dll"
+} else if cfg!(target_os = "macos") {
+    "libonnxruntime_providers_webgpu.dylib"
 } else {
     "libonnxruntime_providers_webgpu.so"
 };
@@ -28,6 +30,12 @@ pub const PUBLISHED: Option<(&str, u64, &str)> = if cfg!(all(windows, target_arc
         "https://files.pythonhosted.org/packages/98/57/656e7b4071d754674fc9f749bcd9dc0229efc685b084ca71932a34d7cad4/onnxruntime_ep_webgpu-0.6.0-py3-none-manylinux_2_28_x86_64.whl",
         7_244_584,
         "791d991f2779ae23cdd273d4689413e798080cfa4b736012ec53da8cd14a7c79",
+    ))
+} else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+    Some((
+        "https://files.pythonhosted.org/packages/b7/36/87398c782af00f7f49efbff0b2e17f650b22788939e9b440a3e576ff73db/onnxruntime_ep_webgpu-0.6.0-py3-none-macosx_14_0_universal2.whl",
+        5_069_045,
+        "a4cb7f57f74dcebf6b420413dbc6c7624fa8153ff546dbff2a21109935274cc5",
     ))
 } else {
     None

@@ -5,11 +5,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, ensure};
-use musie_app::{Imported, Library, Origin, Tools};
+use musie_app::{Imported, Library, Origin, Plan, Tools};
 use musie_domain::{Model, Place, WorkerEvent};
 use musie_import::{Downloaded, SongInfo, Toolbox, find};
 use musie_model::Package;
-use musie_store::Item;
+use musie_store::{Item, Song};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
@@ -32,7 +32,10 @@ pub struct Job {
     /// Estimativa, em segundos, enquanto separa.
     remaining: Option<u64>,
     error: Option<String>,
-    model: Model,
+    #[serde(flatten)]
+    plan: Plan,
+    /// Música da biblioteca que esta tarefa completa.
+    song: Option<String>,
     /// Item de playlist que esta tarefa preenche.
     item: Option<Slot>,
     #[serde(skip)]
@@ -58,6 +61,8 @@ pub enum Input {
     },
     /// Só se sabe o nome: a gravação é escolhida pela busca do YouTube.
     Search(SongInfo),
+    /// Música da biblioteca que vai ganhar as faixas de guitarra e teclado.
+    Split(Song),
 }
 
 impl Input {
@@ -83,7 +88,9 @@ impl Input {
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned(),
-            Self::Video { title, .. } | Self::Search(SongInfo { title, .. }) => title.clone(),
+            Self::Video { title, .. }
+            | Self::Search(SongInfo { title, .. })
+            | Self::Split(Song { title, .. }) => title.clone(),
         }
     }
 }
@@ -130,13 +137,13 @@ impl Jobs {
         lock(&self.board).jobs.clone()
     }
 
-    pub fn add(&self, inputs: Vec<Input>, model: Model) {
+    pub fn add(&self, inputs: Vec<Input>, plan: Plan) {
         let inputs = inputs.into_iter().map(|input| (input, None)).collect();
-        self.enqueue(inputs, model);
+        self.enqueue(inputs, plan);
     }
 
     /// Põe na fila os itens de uma playlist que ainda não estiverem nela.
-    pub fn add_items(&self, playlist: i64, items: Vec<Item>, model: Model) {
+    pub fn add_items(&self, playlist: i64, items: Vec<Item>, plan: Plan) {
         let inputs = {
             let mut board = lock(&self.board);
             // Os que falharam são tentados de novo.
@@ -162,10 +169,10 @@ impl Jobs {
                 })
                 .collect()
         };
-        self.enqueue(inputs, model);
+        self.enqueue(inputs, plan);
     }
 
-    fn enqueue(&self, inputs: Vec<(Input, Option<Slot>)>, model: Model) {
+    fn enqueue(&self, inputs: Vec<(Input, Option<Slot>)>, plan: Plan) {
         {
             let mut board = lock(&self.board);
             for (input, item) in inputs {
@@ -179,7 +186,11 @@ impl Jobs {
                     progress: 0.0,
                     remaining: None,
                     error: None,
-                    model,
+                    plan,
+                    song: match &input {
+                        Input::Split(song) => Some(song.id.clone()),
+                        _ => None,
+                    },
                     item,
                     input,
                     cancelled: Arc::default(),
@@ -313,11 +324,17 @@ fn import(
     report: Report,
 ) -> Result<Imported> {
     let mut start = 0.0;
-    let packages = [
-        Package::Separation(job.model),
-        Package::Beats,
-        Package::Chords,
-    ];
+    let mut packages = Vec::new();
+    if !matches!(job.input, Input::Split(_)) {
+        packages.extend([
+            Package::Separation(job.plan.model),
+            Package::Beats,
+            Package::Chords,
+        ]);
+    }
+    if job.plan.split {
+        packages.push(Package::Separation(Model::Instruments));
+    }
     if !packages.iter().all(|package| library.installed(*package)) {
         let mut progress = steps("Baixando o modelo, só na primeira vez", start, report);
         library.install(&packages, |done| {
@@ -331,8 +348,12 @@ fn import(
     let found;
     let (id, title, artist) = match &job.input {
         Input::File(path) => {
-            let on_event = separation(start, report);
-            return library.import(path, None, job.model, tools, &job.cancelled, on_event);
+            let on_event = separation(start, job.plan, report);
+            return library.import(path, None, job.plan, tools, &job.cancelled, on_event);
+        }
+        Input::Split(song) => {
+            let on_event = separation(start, job.plan, report);
+            return library.complete(song, true, tools, &job.cancelled, on_event);
         }
         Input::Video { id, title, artist } => (id, title, artist),
         Input::Search(song) => {
@@ -343,9 +364,10 @@ fn import(
     };
     let source = format!("youtube:{id}");
     if let Some(song) = library.song_from(&source)?
-        && Model::from_name(&song.model) >= Some(job.model)
+        && Model::from_name(&song.model) >= Some(job.plan.model)
     {
-        return Ok(Imported::AlreadyThere(song));
+        let on_event = separation(start, job.plan, report);
+        return library.complete(&song, job.plan.split, tools, &job.cancelled, on_event);
     }
 
     let dir = tempfile::tempdir()?;
@@ -359,11 +381,11 @@ fn import(
         title: title.clone(),
         artist: artist.clone(),
     };
-    let on_event = separation(start + DOWNLOAD_SHARE, report);
+    let on_event = separation(start + DOWNLOAD_SHARE, job.plan, report);
     library.import(
         &path,
         Some(&origin),
-        job.model,
+        job.plan,
         tools,
         &job.cancelled,
         on_event,
@@ -383,10 +405,25 @@ fn steps(stage: &'static str, start: f64, report: Report) -> impl FnMut(f64) {
 }
 
 /// Converte o andamento da separação para o que resta da barra a partir de `start`.
-fn separation(start: f64, report: Report) -> impl FnMut(&WorkerEvent) {
+fn separation(start: f64, plan: Plan, report: Report) -> impl FnMut(Model, &WorkerEvent) {
+    // A guitarra e o teclado levam mais ou menos o tempo da qualidade rápida.
+    let second = match plan.model {
+        _ if !plan.split => 0.0,
+        Model::ScnetXl => 0.2,
+        _ => 1.0,
+    };
+    let mut skipped = true;
     // A placa de vídeo muda o ritmo, então a conta recomeça quando o lugar muda.
     let (mut began, mut first, mut last) = (Instant::now(), 0, Place::Processor);
-    move |event| {
+    move |model, event| {
+        let instruments = model == Model::Instruments;
+        skipped &= instruments;
+        let share = 1.0 / (1.0 + second);
+        let (from, to) = match (instruments, skipped) {
+            (false, _) => (0.0, share),
+            (true, false) => (share, 1.0),
+            (true, true) => (0.0, 1.0),
+        };
         let mut remaining = None;
         let (stage, progress) = match event {
             WorkerEvent::Decoding => ("Lendo a música", 0.0),
@@ -399,17 +436,26 @@ fn separation(start: f64, report: Report) -> impl FnMut(&WorkerEvent) {
                 if *completed == 0 || *place != last {
                     (began, first, last) = (Instant::now(), *completed, *place);
                 } else {
-                    let left = total.saturating_sub(*completed) as f64;
+                    let mut left = total.saturating_sub(*completed) as f64;
+                    if !instruments {
+                        left += *total as f64 * second;
+                    }
                     let seconds =
                         began.elapsed().as_secs_f64() / (*completed - first).max(1) as f64 * left;
                     remaining = Some(seconds as u64);
                 }
-                let share = *completed as f64 / (*total).max(1) as f64;
-                (place.label(), 0.05 + 0.9 * share)
+                let done = *completed as f64 / (*total).max(1) as f64;
+                let stage = if instruments {
+                    "Separando guitarra e teclado"
+                } else {
+                    place.label()
+                };
+                (stage, 0.05 + 0.9 * done)
             }
             WorkerEvent::Writing => ("Salvando", 0.96),
             _ => return,
         };
+        let progress = from + progress * (to - from);
         report(stage, start + progress * (1.0 - start), remaining);
     }
 }

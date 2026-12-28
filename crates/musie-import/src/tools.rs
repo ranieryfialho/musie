@@ -27,11 +27,14 @@ const ASSETS: Option<(&str, &str)> =
     Some(("yt-dlp_linux_aarch64", "deno-aarch64-unknown-linux-gnu.zip"));
 #[cfg(all(windows, target_arch = "x86_64"))]
 const ASSETS: Option<(&str, &str)> = Some(("yt-dlp.exe", "deno-x86_64-pc-windows-msvc.zip"));
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+const ASSETS: Option<(&str, &str)> = Some(("yt-dlp_macos", "deno-aarch64-apple-darwin.zip"));
 #[cfg(not(any(
     all(
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ),
+    all(target_os = "macos", target_arch = "aarch64"),
     all(windows, target_arch = "x86_64")
 )))]
 const ASSETS: Option<(&str, &str)> = None;

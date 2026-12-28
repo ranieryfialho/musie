@@ -46,6 +46,8 @@ pub struct Song {
     pub artist: Option<String>,
     pub duration: f64,
     pub model: String,
+    /// Tem guitarra e teclado em faixas próprias. Quem sabe é a pasta da música.
+    pub split: bool,
 }
 
 /// Música de uma playlist, na ordem da lista.
@@ -306,6 +308,7 @@ fn song(row: &Row<'_>) -> rusqlite::Result<Song> {
         artist: row.get(2)?,
         duration: row.get(3)?,
         model: row.get(4)?,
+        split: false,
     })
 }
 
@@ -325,6 +328,7 @@ mod tests {
                 artist: None,
                 duration: 12.5,
                 model: "m".into(),
+                split: false,
             };
             store.add(&song, Some(&format!("youtube:{id}"))).unwrap();
             assert_eq!(
@@ -385,6 +389,7 @@ mod tests {
                 artist: None,
                 duration: 1.0,
                 model: "m".into(),
+                split: false,
             };
             store.add(&song, None).unwrap();
         }

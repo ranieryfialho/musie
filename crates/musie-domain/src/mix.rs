@@ -78,7 +78,7 @@ pub struct Mix {
 impl Default for Mix {
     fn default() -> Self {
         Self {
-            tracks: Stem::ALL.map(Track::new).to_vec(),
+            tracks: Stem::BASIC.map(Track::new).to_vec(),
             master: 1.0,
             speed: 1.0,
             semitones: 0.0,
@@ -105,6 +105,24 @@ impl Mix {
             self.speed = 1.0;
         }
         self.speed = self.speed.clamp(SPEED_RANGE.0, SPEED_RANGE.1);
+        self
+    }
+
+    /// Deixa uma faixa para cada item de `stems`, nessa ordem. As que saíram da faixa
+    /// "outros" começam com os ajustes dela.
+    #[must_use]
+    pub fn with_stems(mut self, stems: impl IntoIterator<Item = Stem>) -> Self {
+        let find = |stem| self.tracks.iter().find(|track| track.stem == stem);
+        self.tracks = stems
+            .into_iter()
+            .map(|stem| match find(stem).or_else(|| find(Stem::Other)) {
+                Some(track) => Track {
+                    stem,
+                    ..track.clone()
+                },
+                None => Track::new(stem),
+            })
+            .collect();
         self
     }
 
@@ -180,6 +198,30 @@ mod tests {
         }
         let mix: Mix = serde_json::from_value(saved).unwrap();
         assert_eq!(mix, Mix::default());
+    }
+
+    #[test]
+    fn new_tracks_keep_the_sound_of_the_one_they_came_from() {
+        let mut mix = Mix::default();
+        mix.tracks[0].gain = 0.5;
+        mix.tracks[3].pan = -0.5;
+        mix.tracks[3].muted = true;
+        let mix = mix.with_stems(Stem::ALL);
+        let settings: Vec<_> = mix
+            .tracks
+            .iter()
+            .map(|track| (track.stem, track.gain, track.pan, track.muted))
+            .collect();
+        let expected = [
+            (Stem::Vocals, 0.5, 0.0, false),
+            (Stem::Drums, 1.0, 0.0, false),
+            (Stem::Bass, 1.0, 0.0, false),
+            (Stem::Guitar, 1.0, -0.5, true),
+            (Stem::Piano, 1.0, -0.5, true),
+            (Stem::Other, 1.0, -0.5, true),
+        ];
+        assert_eq!(settings, expected);
+        assert_eq!(mix.clone().with_stems(Stem::ALL), mix);
     }
 
     #[test]

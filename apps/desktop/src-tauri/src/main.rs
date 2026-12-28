@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod jobs;
+mod update;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -8,7 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::{Context, ensure};
 use jobs::{Input, Job, Jobs};
-use musie_app::{ExportOptions, Library, Tools};
+use musie_app::{ExportOptions, Library, Plan, Tools};
 use musie_domain::{Analysis, Language, Lyrics, Mix, Model, Transcriber};
 use musie_engine::{Player, PlayerState};
 use musie_import::{Found, Link, TOOLS_BYTES, Toolbox, Track, resolve};
@@ -32,8 +33,16 @@ struct App {
     download_cancelled: AtomicBool,
 }
 
+impl App {
+    /// Interrompe o que estiver em andamento antes de fechar.
+    fn stop(&self) {
+        replace_transcription(self, Arc::default());
+        self.jobs.shutdown();
+    }
+}
+
 /// Erro em texto, pronto para ser mostrado na interface.
-type Answer<T> = Result<T, String>;
+pub type Answer<T> = Result<T, String>;
 
 fn text(error: anyhow::Error) -> String {
     format!("{error:#}")
@@ -172,7 +181,7 @@ fn close_song(app: State<'_, App>) {
     app.player.close();
 }
 
-/// Bytes crus: as formas de onda das quatro faixas, uma após a outra.
+/// Bytes crus: as formas de onda das faixas, uma após a outra.
 #[tauri::command(async)]
 fn song_peaks(app: State<'_, App>, id: String) -> Answer<Response> {
     app.library.peaks(&id).map(Response::new).map_err(text)
@@ -219,9 +228,9 @@ fn jobs(app: State<'_, App>) -> Vec<Job> {
 }
 
 #[tauri::command]
-fn import_songs(app: State<'_, App>, paths: Vec<PathBuf>, model: Model) {
+fn import_songs(app: State<'_, App>, paths: Vec<PathBuf>, plan: Plan) {
     app.jobs
-        .add(paths.into_iter().map(Input::File).collect(), model);
+        .add(paths.into_iter().map(Input::File).collect(), plan);
 }
 
 #[tauri::command(async)]
@@ -253,10 +262,9 @@ fn import_video(
     id: String,
     title: String,
     artist: Option<String>,
-    model: Model,
+    plan: Plan,
 ) {
-    app.jobs
-        .add(vec![Input::Video { id, title, artist }], model);
+    app.jobs.add(vec![Input::Video { id, title, artist }], plan);
 }
 
 #[tauri::command(async)]
@@ -270,7 +278,7 @@ fn import_playlist(
     app: State<'_, App>,
     name: String,
     tracks: Vec<Track>,
-    model: Model,
+    plan: Plan,
 ) -> Answer<i64> {
     let items: Vec<_> = tracks
         .into_iter()
@@ -284,15 +292,15 @@ fn import_playlist(
         })
         .collect();
     let id = app.library.add_playlist(&name, &items).map_err(text)?;
-    resume_playlist(app, id, model)?;
+    resume_playlist(app, id, plan)?;
     Ok(id)
 }
 
 /// Separa as músicas que faltam em uma playlist.
 #[tauri::command(async)]
-fn resume_playlist(app: State<'_, App>, id: i64, model: Model) -> Answer<()> {
+fn resume_playlist(app: State<'_, App>, id: i64, plan: Plan) -> Answer<()> {
     let items = app.library.pending_items(id).map_err(text)?;
-    app.jobs.add_items(id, items, model);
+    app.jobs.add_items(id, items, plan);
     Ok(())
 }
 
@@ -324,6 +332,7 @@ fn remove_playlist_item(app: State<'_, App>, id: i64) -> Answer<()> {
 #[tauri::command(async)]
 fn improve_song(app: State<'_, App>, id: String) -> Answer<bool> {
     let song = app.library.song(&id).map_err(text)?;
+    let split = song.split;
     let source = app.library.source(&id).map_err(text)?.unwrap_or_default();
     let input = match source.split_once(':') {
         Some(("youtube", video)) if app.links.ready() => Input::Video {
@@ -334,8 +343,19 @@ fn improve_song(app: State<'_, App>, id: String) -> Answer<bool> {
         Some(("file", path)) if Path::new(path).is_file() => Input::File(path.into()),
         _ => return Ok(false),
     };
-    app.jobs.add(vec![input], Model::ScnetXl);
+    let model = Model::ScnetXl;
+    app.jobs.add(vec![input], Plan { model, split });
     Ok(true)
+}
+
+/// Põe a guitarra e o teclado de uma música da biblioteca em faixas próprias.
+#[tauri::command(async)]
+fn split_song(app: State<'_, App>, id: String) -> Answer<()> {
+    let song = app.library.song(&id).map_err(text)?;
+    let model = Model::from_name(&song.model).unwrap_or(Model::Htdemucs);
+    let plan = Plan { model, split: true };
+    app.jobs.add(vec![Input::Split(song)], plan);
+    Ok(())
 }
 
 #[tauri::command]
@@ -441,7 +461,7 @@ fn remove_model(app: State<'_, App>, name: String) -> Answer<()> {
 }
 
 /// Avisa a tela a cada 1% de avanço.
-fn percent<'a>(handle: &'a AppHandle, event: &'a str) -> impl FnMut(f64) + 'a {
+pub fn percent<'a>(handle: &'a AppHandle, event: &'a str) -> impl FnMut(f64) + 'a {
     let mut shown = -1;
     move |progress| {
         let percent = (progress * 100.0) as i32;
@@ -518,6 +538,8 @@ fn runtime_path(app: &AppHandle, root: &Path) -> PathBuf {
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(update::Pending::default())
         .setup(|app| {
             let state = setup(app.handle())?;
             // O Windows não troca as faixas de uma música enquanto elas estão abertas.
@@ -563,6 +585,7 @@ fn main() {
             remove_playlist,
             remove_playlist_item,
             improve_song,
+            split_song,
             cancel_job,
             models,
             install_models,
@@ -570,6 +593,9 @@ fn main() {
             cancel_model,
             remove_model,
             export_song,
+            update::version,
+            update::check_update,
+            update::install_update,
         ])
         .build(tauri::generate_context!())
         .expect("não foi possível iniciar o musie")
@@ -577,8 +603,7 @@ fn main() {
             if let RunEvent::Exit = event
                 && let Some(state) = app.try_state::<App>()
             {
-                replace_transcription(&state, Arc::default());
-                state.jobs.shutdown();
+                state.stop();
             }
         });
 }

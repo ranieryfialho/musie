@@ -10,7 +10,7 @@ use anyhow::{Context, Result, ensure};
 use musie_analysis::lyrics;
 use musie_audio::Stereo;
 use musie_domain::{
-    Analysis, AnalysisRequest, Lyrics, SAMPLE_RATE, SeparationRequest, StemFile, StemFormat,
+    Analysis, AnalysisRequest, Lyrics, Model, SAMPLE_RATE, SeparationRequest, StemFile, StemFormat,
     TranscriptionRequest, WorkerEvent, WorkerRequest,
 };
 use musie_infer::Separator;
@@ -52,7 +52,13 @@ fn run() -> Result<WorkerEvent> {
 
 fn separate(request: &SeparationRequest) -> Result<(Vec<StemFile>, u64)> {
     emit(&WorkerEvent::Decoding);
-    let mix = musie_audio::load(&request.input, SAMPLE_RATE)?;
+    let mut mix = musie_audio::load(&request.input, SAMPLE_RATE)?;
+    // A faixa "outros" da biblioteca foi gravada com folga; volta ao volume da música.
+    if request.model == Model::Instruments && request.format == StemFormat::Library {
+        for value in mix.channels.iter_mut().flatten() {
+            *value *= musie_audio::LIBRARY_HEADROOM;
+        }
+    }
     emit(&WorkerEvent::LoadingModel);
     let mut separator = Separator::new(
         &request.runtime,

@@ -27,5 +27,5 @@ fn installs_the_official_weights() {
         result.unwrap();
     }
     assert!(stopped.is_err());
-    assert_eq!(files, 6 + usize::from(Package::GRAPHICS.is_some()));
+    assert_eq!(files, 7 + usize::from(Package::GRAPHICS.is_some()));
 }

@@ -8,6 +8,7 @@ export function createMock(): Api {
     artist,
     duration,
     model: id === "2" ? "scnet-xl" : "htdemucs",
+    split: id === "1",
   });
   let songs = [
     song("1", "Maré de setembro", "Os Faróis", 214),
@@ -15,8 +16,9 @@ export function createMock(): Api {
     song("3", "Volta pra casa", "Banda de Garagem", 305),
   ];
   const mixes = new Map<string, Mix>();
-  const emptyMix = (): Mix => ({
-    tracks: STEMS.map((stem) => ({ stem, gain: 1, pan: 0, muted: false, solo: false, effects: NO_EFFECTS })),
+  const stems = (id: string) => STEMS.filter((stem) => id === "1" || (stem !== "guitar" && stem !== "piano"));
+  const emptyMix = (id: string): Mix => ({
+    tracks: stems(id).map((stem) => ({ stem, gain: 1, pan: 0, muted: false, solo: false, effects: NO_EFFECTS })),
     master: 1,
     speed: 1,
     semitones: 0,
@@ -40,7 +42,7 @@ export function createMock(): Api {
     });
     return { bpm: 112, key: { tonic: 5, minor: false }, beats };
   };
-  let mix = emptyMix();
+  let mix = emptyMix("1");
   let duration = 0;
   let playing = false;
   let base = 0;
@@ -63,6 +65,7 @@ export function createMock(): Api {
     { name: "chords", bytes: 12_229_576, disk: null, installed, optional: false, card: null },
     { name: "whisper-small", bytes: 251_516_681, disk: null, installed, optional: false, card: null },
     { name: "graphics", bytes: 18_122_790, disk: null, installed: installed && !location.search.includes("placa-nova"), optional: false, card: "NVIDIA GeForce RTX 3060" },
+    { name: "htdemucs-6s", bytes: 54_996_327, disk: null, installed, optional: true, card: null },
     { name: "scnet-xl", bytes: 214_000_000, disk: null, installed: false, optional: true, card: null },
     { name: "whisper-turbo", bytes: 1_087_361_337, disk: null, installed: false, optional: true, card: null },
     { name: "links", bytes: 84_500_000, disk: null, installed, optional: true, card: null },
@@ -110,9 +113,9 @@ export function createMock(): Api {
   ];
   const pause = (milliseconds: number) => new Promise((done) => setTimeout(done, milliseconds));
   const demoJobs: Job[] = [
-    { id: 1, title: "Última estação", status: "running", stage: "Separando as faixas", progress: 0.42, remaining: 380, model: "scnet-xl", error: null, item: { playlist: 2, id: 13 } },
-    { id: 2, title: "Céu de chumbo", status: "queued", stage: "Na fila", progress: 0, remaining: null, model: "scnet-xl", error: null, item: { playlist: 2, id: 14 } },
-    { id: 3, title: "Trem das onze e meia", status: "failed", stage: "Falhou", progress: 0, remaining: null, model: "scnet-xl", error: "esse vídeo não está disponível no seu país", item: { playlist: 2, id: 15 } },
+    { id: 1, title: "Última estação", status: "running", stage: "Separando as faixas", progress: 0.42, remaining: 380, model: "scnet-xl", split: false, song: null, error: null, item: { playlist: 2, id: 13 } },
+    { id: 2, title: "Céu de chumbo", status: "queued", stage: "Na fila", progress: 0, remaining: null, model: "scnet-xl", split: false, song: null, error: null, item: { playlist: 2, id: 14 } },
+    { id: 3, title: "Trem das onze e meia", status: "failed", stage: "Falhou", progress: 0, remaining: null, model: "scnet-xl", split: false, song: null, error: "esse vídeo não está disponível no seu país", item: { playlist: 2, id: 15 } },
   ];
 
   return {
@@ -120,7 +123,7 @@ export function createMock(): Api {
     openSong: async (id) => {
       const found = songs.find((item) => item.id === id);
       if (!found) throw "música não encontrada na biblioteca";
-      mix = mixes.get(id) ?? emptyMix();
+      mix = mixes.get(id) ?? emptyMix(id);
       duration = found.duration;
       playing = false;
       base = 0;
@@ -151,8 +154,8 @@ export function createMock(): Api {
     },
     peaks: async (id) => {
       const length = Math.round((songs.find((item) => item.id === id)?.duration ?? 0) * 50);
-      return Uint8Array.from({ length: length * 4 }, (_, i) => {
-        const stem = Math.floor(i / length);
+      return Uint8Array.from({ length: length * stems(id).length }, (_, i) => {
+        const stem = STEMS.indexOf(stems(id)[Math.floor(i / length)] ?? "other");
         const t = (i % length) / 50;
         const noise = (seed: number) => Math.abs((Math.sin(seed * 127.1 + stem * 311.7) * 43758.5) % 1);
         // Partes de 17 s com intensidades diferentes, como verso e refrão.
@@ -162,6 +165,8 @@ export function createMock(): Api {
           t % 52 < 9 ? 0.03 : Math.sin(((t % 3.4) / 3.4) * Math.PI) * (0.4 + 0.6 * noise(Math.floor(t * 4))),
           Math.exp(-(beat % 1) * 4) * (Math.floor(beat) % 2 ? 1 : 0.7),
           (0.55 + 0.45 * noise(Math.floor(beat))) * Math.exp(-(beat % 1) * 0.9),
+          t % 68 < 17 ? 0.02 : (0.5 + 0.5 * noise(Math.floor(beat * 2))) * Math.exp(-((beat * 2) % 1) * 1.4),
+          t % 85 > 51 ? 0.02 : (0.4 + 0.5 * noise(Math.floor(beat / 4))) * Math.exp(-((beat / 4) % 1) * 1.1),
           0.45 + 0.4 * noise(Math.floor(beat / 2)),
         ][stem] ?? 0;
         return 240 * section * shape * (0.7 + 0.3 * noise(i));
@@ -193,7 +198,7 @@ export function createMock(): Api {
       }
       return { position: position(), duration, playing, underruns: 0, error: null };
     },
-    jobs: async () => demoJobs,
+    jobs: async () => (location.search.includes("atualizar") ? [] : demoJobs),
     importSongs: async () => {},
     linkToolsReady: async () => toolsReady,
     installLinkTools: async () => {
@@ -250,6 +255,7 @@ export function createMock(): Api {
       playlists = playlists.map((list) => ({ ...list, items: list.items.filter((item) => item.id !== id) }));
     },
     improveSong: async () => true,
+    splitSong: async () => {},
     cancelJob: async () => {},
     models: async () => models,
     installModels: async (optional) => {
@@ -270,6 +276,15 @@ export function createMock(): Api {
       cancelled = true;
     },
     removeModel: async (name) => setInstalled(name, false),
+    version: async () => ({ current: "0.3.0", updatable: true }),
+    checkUpdate: async () => {
+      await pause(300);
+      return location.search.includes("atualizar") ? "0.4.0" : null;
+    },
+    installUpdate: async () => {
+      await pause(4000);
+      throw "não foi possível atualizar: sem resposta do servidor";
+    },
     exportSong: async () => {},
     pickSongs: async () => [],
     pickTarget: async (name) => name,
@@ -277,6 +292,10 @@ export function createMock(): Api {
     onImported: () => () => {},
     onExportProgress: () => () => {},
     onModelsProgress: (listener) => {
+      const timer = setInterval(() => listener(42), 1000);
+      return () => clearInterval(timer);
+    },
+    onUpdateProgress: (listener) => {
       const timer = setInterval(() => listener(42), 1000);
       return () => clearInterval(timer);
     },

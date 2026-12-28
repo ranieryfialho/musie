@@ -25,7 +25,18 @@ pub fn detect() -> Option<String> {
     detect_in(std::path::Path::new("/"))
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+/// Os Macs com chip Apple têm a placa no próprio processador, com o nome dele.
+#[cfg(target_os = "macos")]
+pub fn detect() -> Option<String> {
+    let output = std::process::Command::new("/usr/sbin/sysctl")
+        .args(["-n", "machdep.cpu.brand_string"])
+        .output()
+        .ok()?;
+    let name = String::from_utf8(output.stdout).ok()?;
+    name.starts_with("Apple").then(|| name.trim().to_owned())
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn detect() -> Option<String> {
     None
 }

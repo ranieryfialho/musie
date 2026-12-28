@@ -1,6 +1,6 @@
 import { X } from "lucide-react";
 import type { ReactNode } from "react";
-import { type Effects as Values, NO_EFFECTS, STEMS, type Stem, type Track } from "./api";
+import { type Effects as Values, NO_EFFECTS, type Stem, type Track } from "./api";
 import { Slider } from "./controls";
 import { STEM_NAMES } from "./format";
 
@@ -74,15 +74,12 @@ export function Effects({ tracks, stem, onStem, onChange, onClose }: Props) {
         </button>
       </header>
       <div className="effect-tracks" role="group" aria-label="Faixa">
-        {STEMS.map((other) => {
-          const track = tracks.find((track) => track.stem === other);
-          return (
-            <button key={other} type="button" aria-pressed={other === stem} onClick={() => onStem(other)}>
-              {STEM_NAMES[other]}
-              {track && usesEffects(track) && <i title="Com efeitos ligados" />}
-            </button>
-          );
-        })}
+        {tracks.map((track) => (
+          <button key={track.stem} type="button" aria-pressed={track.stem === stem} onClick={() => onStem(track.stem)}>
+            {STEM_NAMES[track.stem]}
+            {usesEffects(track) && <i title="Com efeitos ligados" />}
+          </button>
+        ))}
       </div>
       <div className="effect-list">
         {section(

@@ -20,6 +20,12 @@ if [[ $triple == *windows* ]]; then
   for name in msvcp140 msvcp140_1 vcruntime140 vcruntime140_1; do
     cp "${redist[-1]}/$name.dll" "$bundle/"
   done
+elif [[ $triple == *darwin* ]]; then
+  data=${XDG_DATA_HOME:+$XDG_DATA_HOME/musie}
+  lib=${data:-$HOME/Library/Application Support/app.musie.desktop}/lib
+  cp target/release/musie-worker "$bundle/musie-worker-$triple"
+  cp target/release/musie-worker target/debug/musie-worker
+  cp "$lib/libonnxruntime.dylib" "$bundle/"
 else
   lib=${XDG_DATA_HOME:-$HOME/.local/share}/musie/lib
   cp target/release/musie-worker "$bundle/musie-worker-$triple"

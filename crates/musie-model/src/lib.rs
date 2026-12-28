@@ -41,7 +41,8 @@ impl Package {
         Self::Chords,
         Self::Lyrics(Transcriber::Small),
     ];
-    pub const OPTIONAL: [Self; 2] = [
+    pub const OPTIONAL: [Self; 3] = [
+        Self::Separation(Model::Instruments),
         Self::Separation(Model::ScnetXl),
         Self::Lyrics(Transcriber::Turbo),
     ];
@@ -86,6 +87,7 @@ impl Package {
         match self {
             Self::Separation(Model::Htdemucs) => 84_141_911,
             Self::Separation(Model::ScnetXl) => 214_063_778,
+            Self::Separation(Model::Instruments) => 54_996_327,
             Self::Beats => 8_451_101,
             Self::Chords => 12_229_576,
             Self::Lyrics(model) => {
@@ -104,6 +106,9 @@ impl Package {
         Some(match self {
             Self::Separation(Model::Htdemucs) => include_bytes!("../htdemucs.recipe.zip"),
             Self::Separation(Model::ScnetXl) => include_bytes!("../scnet-xl.recipe.zip"),
+            Self::Separation(Model::Instruments) => {
+                include_bytes!("../htdemucs-6s.recipe.zip")
+            }
             Self::Beats => include_bytes!("../beats.recipe.zip"),
             Self::Chords => include_bytes!("../chords.recipe.zip"),
             Self::Lyrics(_) | Self::Graphics => return None,

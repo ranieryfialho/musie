@@ -4,11 +4,13 @@
 
 Separador de faixas para músicos, em Rust. Tudo roda no seu computador, sem servidor e sem conta.
 
-> Em desenvolvimento. Para Windows 10 ou 11 e Linux, em computadores x86_64.
+> Em desenvolvimento. Para Windows 10 ou 11 e Linux, em computadores x86_64, e, em fase experimental, para macOS 14 ou
+> mais novo com chip Apple.
 
 ![Player com faixas, letra e acordes](docs/player.png)
 
 - Separa a música em voz, bateria, baixo e outros, em qualidade rápida ou alta
+- Guitarra e teclado em faixas próprias, se você quiser
 - Importa arquivos ou links do YouTube e do Spotify, inclusive playlists e álbuns
 - Playlists com o nome que você escolher, que tocam em sequência
 - A música continua tocando enquanto você usa as outras telas
@@ -22,6 +24,7 @@ Separador de faixas para músicos, em Rust. Tudo roda no seu computador, sem ser
 - Repetição de um trecho
 - Exporta uma faixa ou a mixagem em MP3 ou WAV
 - Tela que mostra o tamanho de tudo o que foi baixado e permite excluir e baixar de novo
+- Aviso de versão nova, com atualização pelo próprio aplicativo
 
 | Biblioteca | Playlist |
 |---|---|
@@ -36,11 +39,29 @@ As músicas das imagens são fictícias.
 ## Instalar
 
 Baixe o arquivo do seu sistema em [Releases](https://github.com/ranieryfialho/musie/releases): `.exe` no Windows,
-`.AppImage` ou `.deb` no Linux. O `.exe` ainda não tem
+`.dmg` no macOS, `.AppImage` ou `.deb` no Linux. O `.exe` ainda não tem
 assinatura digital, então o Windows mostra um aviso na primeira vez: escolha "Mais informações" e "Executar assim mesmo".
 
-Para publicar uma versão, atualize `version` em `apps/desktop/src-tauri/tauri.conf.json` e envie a tag:
-`git tag v0.2.2 && git push origin v0.2.2`. O GitHub compila, testa e publica os três arquivos.
+### macOS
+
+A versão para macOS é experimental: foi testada só nas máquinas do GitHub, não em um Mac de verdade.
+
+- Funciona só em Macs com chip Apple (M1 em diante) e macOS 14 ou mais novo. O ONNX Runtime, que executa os modelos, não
+  tem mais versão para processadores Intel.
+- O aplicativo não é registrado na Apple, o que exige uma conta paga. Por isso o macOS bloqueia a primeira abertura:
+  tente abrir, vá em Ajustes do Sistema > Privacidade e Segurança e clique em "Abrir Mesmo Assim".
+
+### Atualizações
+
+Ao abrir, o musie consulta a página de versões no GitHub e avisa se houver uma mais nova. Nada é baixado sem você pedir, e
+o pacote só é instalado se a assinatura conferir. Funciona no Windows, no macOS e no Linux instalado pelo `.deb`, que pede a
+senha de administrador. O AppImage precisa ser baixado de novo à mão, assim como a passagem da 0.2.2 ou anterior para a 0.3.0.
+
+### Publicar uma versão
+
+Atualize `version` em `apps/desktop/src-tauri/tauri.conf.json`, descreva as novidades em `CHANGELOG.md` e envie a tag:
+`git tag v0.3.0 && git push origin v0.3.0`. O GitHub compila, testa, assina e publica os pacotes. A chave que assina as
+atualizações fica no segredo `TAURI_SIGNING_PRIVATE_KEY` do repositório.
 
 ## Preparar para desenvolver
 
@@ -53,7 +74,8 @@ sudo apt install build-essential pkg-config clang libasound2-dev libssl-dev \
 cd apps/desktop && npm install
 ```
 
-No Windows, use o Visual Studio Build Tools com C++ e rode os comandos no Git Bash.
+No Windows, use o Visual Studio Build Tools com C++ e rode os comandos no Git Bash. No macOS, instale as ferramentas de
+linha de comando do Xcode.
 
 ## Usar
 
@@ -76,6 +98,7 @@ Também dá para separar pelo terminal, na raiz do projeto:
 cargo build --release
 ./target/release/musie separate musica.mp3
 ./target/release/musie separate musica.mp3 --quality alta
+./target/release/musie separate musica.mp3 --instrumentos   # com guitarra e teclado à parte
 ```
 
 | Qualidade | Modelo | Download | Memória | 1 min de música em 8 threads de um Xeon de 2014 |
@@ -86,11 +109,20 @@ cargo build --release
 O modelo de alta qualidade pode ser baixado na primeira abertura ou quando for usado. Uma música já separada pode ser refeita em alta
 qualidade sem perder os ajustes. Cada minuto de música ocupa cerca de 42 MB na biblioteca.
 
+### Guitarra e teclado
+
+A opção "6 faixas" divide a faixa "outros" em guitarra, teclado e o que sobrar, com o htdemucs de 6 faixas (55 MB).
+Voz, bateria e baixo não mudam. Uma música já separada também pode ganhar essas faixas, pelo menu de faixas do player,
+sem precisar do arquivo original.
+
+Guitarra e violão ficam juntos em uma faixa; piano e teclado, em outra. É a parte menos precisa da separação: pode vazar
+som de uma para a outra. O teclado é o ponto mais fraco: em algumas músicas ele continua quase todo em "outros". Com 6 faixas, cada minuto ocupa cerca de 63 MB.
+
 ## Placa de vídeo
 
-Se houver uma placa NVIDIA, AMD ou Intel, a primeira abertura também baixa o
-[componente WebGPU do ONNX Runtime](https://pypi.org/project/onnxruntime-ep-webgpu/) (18 MB no Windows, 7 MB no Linux).
-Ele usa o Direct3D 12 ou o Vulkan, com os mesmos modelos, sem instalar CUDA.
+Se houver uma placa NVIDIA, AMD, Intel ou um chip Apple, a primeira abertura também baixa o
+[componente WebGPU do ONNX Runtime](https://pypi.org/project/onnxruntime-ep-webgpu/) (18 MB no Windows, 7 MB no Linux, 5 MB no macOS).
+Ele usa o Direct3D 12, o Vulkan ou, no macOS, o Metal, com os mesmos modelos, sem instalar CUDA.
 
 Em cada música, o musie faz o primeiro trecho nos dois e compara o resultado; no segundo, mede o tempo. A placa só fica
 com o trabalho se acertar e for mais rápida. Se ela falhar no meio, o processador continua de onde parou. A tela
@@ -152,7 +184,7 @@ cargo test -p musie-import -p musie-model -- --ignored   # links e modelo, usand
 ## Trocar o modelo
 
 As receitas em `crates/musie-model` têm o grafo ONNX e a posição de cada tensor, mas não os pesos. Para refazê-las,
-instale `tools/export-models/requirements.txt` com Python 3.12, rode `export_htdemucs.py` ou `export_scnet.py` e
+instale `tools/export-models/requirements.txt` com Python 3.12, rode `export_htdemucs.py` (com `htdemucs_6s` para o de 6 faixas) ou `export_scnet.py` e
 depois `make_recipe.py`. Os modelos de batidas e acordes vêm de `export_analysis.py`.
 
 ## Organização
@@ -174,7 +206,7 @@ depois `make_recipe.py`. Os modelos de batidas e acordes vêm de `export_analysi
 
 ## Licenças
 
-O código é [MIT](LICENSE). Os pesos do htdemucs não fazem parte deste repositório: o autor informa que a
+O código é [MIT](LICENSE). Os pesos do htdemucs, de 4 e de 6 faixas, não fazem parte deste repositório: o autor informa que a
 [licença deles não é clara](https://github.com/adefossez/demucs#license), então confira antes de uso comercial.
 
 Os pesos do SCNet XL são do projeto

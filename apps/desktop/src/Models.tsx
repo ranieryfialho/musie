@@ -1,7 +1,7 @@
 import { Download, Trash2, X } from "lucide-react";
-import { useState } from "react";
-import type { ModelInfo } from "./api";
-import { MODEL_HINTS, MODEL_NAMES, megabytes } from "./format";
+import { useEffect, useState } from "react";
+import { type ModelInfo, api } from "./api";
+import { MODEL_HINTS, MODEL_NAMES, megabytes, message } from "./format";
 
 type Name = ModelInfo["name"];
 
@@ -11,10 +11,12 @@ interface Props {
   onInstall(name: Name): void;
   onCancel(): void;
   onRemove(name: Name): void;
+  /** Há uma versão nova do aplicativo. */
+  onUpdate(version: string): void;
 }
 
 /** Mostra o espaço que cada item baixado ocupa e permite excluir e baixar de novo. */
-export function Models({ models, download, onInstall, onCancel, onRemove }: Props) {
+export function Models({ models, download, onInstall, onCancel, onRemove, onUpdate }: Props) {
   const [removing, setRemoving] = useState<Name | null>(null);
   const installed = models.filter((model) => model.installed);
   const available = models.filter((model) => !model.installed);
@@ -102,6 +104,36 @@ export function Models({ models, download, onInstall, onCancel, onRemove }: Prop
           {list(available)}
         </>
       )}
+      <About onUpdate={onUpdate} />
     </main>
+  );
+}
+
+/** Versão do aplicativo e busca por uma mais nova. */
+function About({ onUpdate }: { onUpdate(version: string): void }) {
+  const [version, setVersion] = useState<{ current: string; updatable: boolean } | null>(null);
+  const [state, setState] = useState<string | null>(null);
+  useEffect(() => void api.version().then(setVersion, () => {}), []);
+  if (!version) return null;
+  const check = async () => {
+    setState("Procurando…");
+    try {
+      const found = await api.checkUpdate();
+      if (found) onUpdate(found);
+      setState(found ? null : "Você já tem a versão mais nova.");
+    } catch (error) {
+      setState(message(error));
+    }
+  };
+  return (
+    <footer className="about muted">
+      <span>musie {version.current}</span>
+      {version.updatable && (
+        <button type="button" className="text-button" disabled={state === "Procurando…"} onClick={check}>
+          Procurar atualização
+        </button>
+      )}
+      <span role="status">{state}</span>
+    </footer>
   );
 }

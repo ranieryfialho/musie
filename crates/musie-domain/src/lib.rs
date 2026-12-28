@@ -20,17 +20,31 @@ pub enum Stem {
     Vocals,
     Drums,
     Bass,
+    Guitar,
+    Piano,
     Other,
 }
 
 impl Stem {
-    pub const ALL: [Self; 4] = [Self::Vocals, Self::Drums, Self::Bass, Self::Other];
+    /// Faixas de toda música, na ordem em que aparecem.
+    pub const BASIC: [Self; 4] = [Self::Vocals, Self::Drums, Self::Bass, Self::Other];
+    /// Faixas de uma música com guitarra e teclado à parte.
+    pub const ALL: [Self; 6] = [
+        Self::Vocals,
+        Self::Drums,
+        Self::Bass,
+        Self::Guitar,
+        Self::Piano,
+        Self::Other,
+    ];
 
     pub const fn file_stem(self) -> &'static str {
         match self {
             Self::Vocals => "voz",
             Self::Drums => "bateria",
             Self::Bass => "baixo",
+            Self::Guitar => "guitarra",
+            Self::Piano => "teclado",
             Self::Other => "outros",
         }
     }
@@ -43,9 +57,13 @@ pub enum Model {
     Htdemucs,
     #[serde(rename = "scnet-xl")]
     ScnetXl,
+    /// Tira a guitarra e o teclado da faixa `Stem::Other`, depois de um dos outros.
+    #[serde(rename = "htdemucs-6s")]
+    Instruments,
 }
 
 impl Model {
+    /// Os que separam a música inteira.
     pub const ALL: [Self; 2] = [Self::Htdemucs, Self::ScnetXl];
 
     /// Nome usado em arquivos e na biblioteca.
@@ -53,6 +71,7 @@ impl Model {
         match self {
             Self::Htdemucs => "htdemucs",
             Self::ScnetXl => "scnet-xl",
+            Self::Instruments => "htdemucs-6s",
         }
     }
 

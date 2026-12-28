@@ -3,6 +3,7 @@ import {
   Download,
   FastForward,
   Gauge,
+  Guitar,
   KeyboardMusic,
   MessageSquareQuote,
   Music,
@@ -21,13 +22,13 @@ import { type CSSProperties, type PointerEvent, useCallback, useEffect, useMemo,
 import {
   type Analysis,
   type ClickRate,
+  type Job,
   type Lyrics as Words,
   type Metronome,
   type Mix,
   type Region,
   type Song,
   type Stem,
-  STEMS,
   type Track,
   api,
 } from "./api";
@@ -52,6 +53,8 @@ interface Props {
   id: string;
   /** Só a barra de baixo, enquanto o usuário vê outra tela. */
   mini: boolean;
+  /** Tarefa que está separando a guitarra e o teclado desta música. */
+  splitting: Job | null;
   /** Começa a tocar assim que abrir. */
   autoplay: boolean;
   /** Vizinhas na playlist, se a música foi aberta por uma. */
@@ -63,7 +66,7 @@ interface Props {
   onError(error: unknown): void;
 }
 
-export function Player({ id, mini, autoplay, onPrevious, onNext, onBack, onExpand, onClose, onError }: Props) {
+export function Player({ id, mini, splitting, autoplay, onPrevious, onNext, onBack, onExpand, onClose, onError }: Props) {
   const [song, setSong] = useState<Song | null>(null);
   const [mix, setMix] = useState<Mix | null>(null);
   const [peaks, setPeaks] = useState<Uint8Array | null>(null);
@@ -334,7 +337,7 @@ export function Player({ id, mini, autoplay, onPrevious, onNext, onBack, onExpan
   };
 
   const anySolo = mix.metronome.solo || mix.tracks.some((track) => track.solo);
-  const slice = peaks.length / STEMS.length;
+  const slice = peaks.length / mix.tracks.length;
 
   const mixerChanged =
     mix.tracks.some((track) => track.gain !== 1 || track.pan !== 0 || track.muted || track.solo) ||
@@ -376,6 +379,20 @@ export function Player({ id, mini, autoplay, onPrevious, onNext, onBack, onExpan
               </li>
             ))}
           </ul>
+          {!song.split && (
+            <div className="split">
+              <button
+                type="button"
+                className="secondary"
+                disabled={splitting !== null}
+                onClick={() => api.splitSong(id).catch(onError)}
+              >
+                <Guitar size={16} aria-hidden />
+                {splitting ? `Separando… ${Math.round(splitting.progress * 100)}%` : "Separar guitarra e teclado"}
+              </button>
+              <p>Guitarra e violão ficam em uma faixa; piano e teclado, em outra. Em algumas músicas o teclado continua quase todo em “outros”. A música para quando elas ficarem prontas.</p>
+            </div>
+          )}
         </Menu>
         <Menu
           title="Velocidade"
@@ -427,17 +444,16 @@ export function Player({ id, mini, autoplay, onPrevious, onNext, onBack, onExpan
       </header>
 
       <div className="stage">
-        <div className="tracks" ref={timeline}>
+        <div className="tracks" ref={timeline} style={{ "--lanes": mix.tracks.length + 1 } as CSSProperties}>
           <Ruler duration={duration} region={mix.region} onRegion={setRegion} onSeek={seek} />
           {mix.tracks.map((track, order) => {
             const name = STEM_NAMES[track.stem];
-            const index = STEMS.indexOf(track.stem);
             const silent = track.muted || (anySolo && !track.solo);
             return (
               <section
                 key={track.stem}
                 className={`track ${silent ? "silent" : ""}`}
-                style={{ "--stem": `var(--lane-${order + 1})`, "--row": order + 2 } as CSSProperties}
+                style={{ "--stem": `var(--lane-${track.stem})`, "--row": order + 2 } as CSSProperties}
                 aria-label={name}
               >
                 <Strip name={name} track={track} onChange={(values) => setTrack(track.stem, values)}>
@@ -452,14 +468,14 @@ export function Player({ id, mini, autoplay, onPrevious, onNext, onBack, onExpan
                   </button>
                 </Strip>
                 <Lane duration={duration} onSeek={seek}>
-                  <Waveform peaks={peaks.subarray(index * slice, (index + 1) * slice)} />
+                  <Waveform peaks={peaks.subarray(order * slice, (order + 1) * slice)} />
                 </Lane>
               </section>
             );
           })}
           <section
             className={`track ${mix.metronome.muted || (anySolo && !mix.metronome.solo) ? "silent" : ""}`}
-            style={{ "--stem": "#a9a9a9", "--row": STEMS.length + 2 } as CSSProperties}
+            style={{ "--stem": "#a9a9a9", "--row": mix.tracks.length + 2 } as CSSProperties}
             aria-label="Metrônomo"
           >
             <Strip name="Metrônomo" track={mix.metronome} onChange={setMetronome} />

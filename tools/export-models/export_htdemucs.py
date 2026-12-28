@@ -1,8 +1,10 @@
-"""Converte o htdemucs para ONNX, deixando STFT e iSTFT fora do grafo.
+"""Converte o htdemucs ou o htdemucs_6s para ONNX, deixando STFT e iSTFT fora do grafo.
+
+Uso: export_htdemucs.py <saida.onnx> [htdemucs_6s]
 
 Entradas:  mix  [1, 2, 343980]      audio do segmento
            spec [1, 4, 2048, 336]   espectrograma (real e imaginario por canal)
-Saidas:    spec_out [1, 4, 4, 2048, 336], wave_out [1, 4, 2, 343980]
+Saidas:    spec_out [1, F, 4, 2048, 336], wave_out [1, F, 2, 343980], com F = 4 ou 6 faixas
 """
 
 import argparse
@@ -34,8 +36,8 @@ class Core(torch.nn.Module):
         return self.captured, wave
 
 
-def load():
-    bag = get_model("htdemucs")
+def load(name):
+    bag = get_model(name)
     model = getattr(bag, "models", [bag])[0]
     return model.cpu().float().eval()
 
@@ -43,10 +45,11 @@ def load():
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("output", type=Path)
+    parser.add_argument("name", nargs="?", default="htdemucs")
     args = parser.parse_args()
 
     torch.backends.mha.set_fastpath_enabled(False)
-    model = load()
+    model = load(args.name)
     samples = int(model.segment * model.samplerate)
     print("fontes:", model.sources, "amostras:", samples)
 

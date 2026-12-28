@@ -1,5 +1,5 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { type LinkTrack, type Model, type Resolution, api } from "./api";
+import { type LinkTrack, type Plan, type Resolution, api } from "./api";
 import { count, length, megabytes, message, time } from "./format";
 
 type Phase =
@@ -11,17 +11,17 @@ type Phase =
   | { kind: "choose"; found: Resolution; video: string }
   | { kind: "playlist"; name: string; tracks: LinkTrack[]; partial: boolean; skipped: string[] };
 
-/** Espaço médio que as faixas de um minuto de música ocupam. */
-const BYTES_PER_MINUTE = 42e6;
+/** Espaço médio que uma faixa de um minuto ocupa. */
+const BYTES_PER_MINUTE = 10.5e6;
 
 interface Props {
   initial: string;
-  model: Model;
+  plan: Plan;
   onClose(): void;
   onPlaylist(id: number): void;
 }
 
-export function LinkDialog({ initial, model, onClose, onPlaylist }: Props) {
+export function LinkDialog({ initial, plan, onClose, onPlaylist }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [phase, setPhase] = useState<Phase>({ kind: "checking" });
   const [link, setLink] = useState(initial);
@@ -67,7 +67,7 @@ export function LinkDialog({ initial, model, onClose, onPlaylist }: Props) {
 
   const add = async (found: Resolution, video: string) => {
     try {
-      await api.importVideo(video, found.song.title, found.song.artist, model);
+      await api.importVideo(video, found.song.title, found.song.artist, plan);
       dialog.current?.close();
     } catch (failure) {
       setError(message(failure));
@@ -79,7 +79,7 @@ export function LinkDialog({ initial, model, onClose, onPlaylist }: Props) {
     if (phase.kind !== "playlist") return;
     const tracks = phase.tracks.filter((track) => !phase.skipped.includes(track.source));
     try {
-      onPlaylist(await api.importPlaylist(phase.name, tracks, model));
+      onPlaylist(await api.importPlaylist(phase.name, tracks, plan));
       dialog.current?.close();
     } catch (failure) {
       setError(message(failure));
@@ -203,7 +203,7 @@ export function LinkDialog({ initial, model, onClose, onPlaylist }: Props) {
       )}
 
       {phase.kind === "playlist" && (
-        <PlaylistForm phase={phase} error={error} cancel={cancel} onChange={setPhase} onSubmit={addPlaylist} />
+        <PlaylistForm phase={phase} stems={plan.split ? 6 : 4} error={error} cancel={cancel} onChange={setPhase} onSubmit={addPlaylist} />
       )}
     </dialog>
   );
@@ -213,6 +213,8 @@ type PlaylistPhase = Extract<Phase, { kind: "playlist" }>;
 
 function PlaylistForm(props: {
   phase: PlaylistPhase;
+  /** Faixas de cada música. */
+  stems: number;
   error: string | null;
   cancel: React.ReactNode;
   onChange(phase: PlaylistPhase): void;
@@ -249,7 +251,7 @@ function PlaylistForm(props: {
           {chosen.length} de {count(tracks.length)}
         </label>
         <span className="muted">
-          {length(seconds)} · ocupa cerca de {megabytes((seconds / 60) * BYTES_PER_MINUTE)}
+          {length(seconds)} · ocupa cerca de {megabytes((seconds / 60) * BYTES_PER_MINUTE * props.stems)}
         </span>
       </div>
       <div className="videos track-choices">

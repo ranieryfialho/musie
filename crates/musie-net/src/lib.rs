@@ -8,8 +8,9 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
-use ureq::Agent;
 pub use ureq::Error;
+use ureq::http::Response;
+use ureq::{Agent, Body};
 
 fn agent() -> &'static Agent {
     static AGENT: OnceLock<Agent> = OnceLock::new();
@@ -27,6 +28,33 @@ pub fn text(url: &str) -> Result<String> {
     Ok(agent().get(url).call()?.body_mut().read_to_string()?)
 }
 
+/// Espera antes de cada nova tentativa.
+const RETRY_AFTER: [Duration; 3] = [
+    Duration::from_secs(2),
+    Duration::from_secs(5),
+    Duration::from_secs(10),
+];
+
+/// Insiste se o servidor estiver sobrecarregado. Os outros erros voltam na hora.
+fn request(url: &str, waits: &[Duration]) -> Result<Response<Body>> {
+    let mut waits = waits.iter();
+    loop {
+        match agent().get(url).call() {
+            Ok(response) => return Ok(response),
+            Err(Error::StatusCode(429 | 500..=599)) if let Some(wait) = waits.next() => {
+                std::thread::sleep(*wait);
+            }
+            Err(error @ Error::StatusCode(_)) => {
+                return Err(error)
+                    .context("o servidor recusou o download, tente de novo mais tarde");
+            }
+            Err(error) => {
+                return Err(error).context("sem resposta do servidor, confira a internet");
+            }
+        }
+    }
+}
+
 /// Baixa conferindo o SHA-256. `progress` recebe os bytes de cada bloco e
 /// interrompe o download se devolver erro.
 pub fn download(
@@ -35,10 +63,7 @@ pub fn download(
     target: &Path,
     progress: &mut dyn FnMut(u64) -> Result<()>,
 ) -> Result<()> {
-    let mut response = agent()
-        .get(url)
-        .call()
-        .context("sem resposta do servidor, confira a internet")?;
+    let mut response = request(url, &RETRY_AFTER)?;
     let mut reader = response.body_mut().with_config().limit(u64::MAX).reader();
     let mut file = File::create(target)?;
     let mut hasher = Sha256::new();
@@ -87,6 +112,30 @@ pub fn any_checksum(list: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::TcpListener;
+
+    /// Responde cada pedido com o próximo código e devolve o endereço.
+    fn server(codes: &'static [u16]) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}/", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for code in codes {
+                let (mut client, _) = listener.accept().unwrap();
+                let _ = client.read(&mut [0; 4096]);
+                let head = "Content-Length: 2\r\nConnection: close\r\n\r\nok";
+                write!(client, "HTTP/1.1 {code} X\r\n{head}").unwrap();
+            }
+        });
+        address
+    }
+
+    #[test]
+    fn insists_only_while_the_server_is_busy() {
+        let waits = [Duration::ZERO; 2];
+        assert!(request(&server(&[503, 429, 200]), &waits).is_ok());
+        assert!(request(&server(&[503, 503, 503, 200]), &waits).is_err());
+        assert!(request(&server(&[404, 200]), &waits).is_err());
+    }
 
     #[test]
     fn reads_a_single_checksum_in_any_format() {

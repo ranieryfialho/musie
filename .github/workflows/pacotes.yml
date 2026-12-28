@@ -66,6 +66,13 @@ jobs:
       - name: Testes
         run: cargo test --workspace --no-fail-fast
 
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.local/share/musie/models
+            ~/AppData/Local/app.musie.desktop/models
+          key: modelos-${{ runner.os }}-${{ hashFiles('crates/musie-model/src/*', 'crates/musie-model/*.zip') }}
+
       - name: Teste completo, com os modelos de verdade
         run: |
           python3 tools/test-song.py "$RUNNER_TEMP/musica.wav"

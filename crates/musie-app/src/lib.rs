@@ -10,14 +10,17 @@ use std::path::PathBuf;
 use anyhow::Context;
 
 pub use export::{ExportOptions, export};
-pub use library::{Imported, Library, Origin, Tools};
+pub use library::{Imported, Library, Origin, Plan, Tools};
 pub use separation::{Outcome, separate};
 
 /// Nome do arquivo do ONNX Runtime neste sistema.
-#[cfg(windows)]
-pub const RUNTIME: &str = "onnxruntime.dll";
-#[cfg(not(windows))]
-pub const RUNTIME: &str = "libonnxruntime.so";
+pub const RUNTIME: &str = if cfg!(windows) {
+    "onnxruntime.dll"
+} else if cfg!(target_os = "macos") {
+    "libonnxruntime.dylib"
+} else {
+    "libonnxruntime.so"
+};
 
 /// Pasta com a biblioteca, os modelos e os componentes baixados.
 pub fn data_dir() -> anyhow::Result<PathBuf> {
@@ -32,5 +35,10 @@ pub fn data_dir() -> anyhow::Result<PathBuf> {
         return Ok(PathBuf::from(path).join("app.musie.desktop"));
     }
     let home = folder("HOME").context("a variável HOME não está definida")?;
-    Ok(PathBuf::from(home).join(".local/share/musie"))
+    let folder = if cfg!(target_os = "macos") {
+        "Library/Application Support/app.musie.desktop"
+    } else {
+        ".local/share/musie"
+    };
+    Ok(PathBuf::from(home).join(folder))
 }

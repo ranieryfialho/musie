@@ -27,7 +27,9 @@ jobs:
           - name: Windows
             os: windows-latest
             config: src-tauri/tauri.bundle.windows.conf.json
-            packages: target/release/bundle/nsis/*.exe
+            packages: |
+              target/release/bundle/nsis/*.exe
+              target/release/bundle/nsis/*.sig
           - name: Linux
             # Uma versão mais antiga faz o AppImage abrir em mais distribuições.
             os: ubuntu-22.04
@@ -35,9 +37,19 @@ jobs:
             packages: |
               target/release/bundle/appimage/*.AppImage
               target/release/bundle/deb/*.deb
+              target/release/bundle/deb/*.sig
+          - name: macOS
+            os: macos-latest
+            config: src-tauri/tauri.bundle.macos.conf.json
+            packages: |
+              target/release/bundle/dmg/*.dmg
+              target/release/bundle/macos/*.app.tar.gz
+              target/release/bundle/macos/*.sig
     defaults:
       run:
         shell: bash
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
     steps:
       - uses: actions/checkout@v7
 
@@ -69,6 +81,7 @@ jobs:
           path: |
             ~/.local/share/musie/models
             ~/AppData/Local/app.musie.desktop/models
+            ~/Library/Application Support/app.musie.desktop/models
           key: modelos-${{ runner.os }}-${{ hashFiles('crates/musie-model/src/*', 'crates/musie-model/*.zip') }}
 
       - name: Teste completo, com os modelos de verdade
@@ -78,13 +91,16 @@ jobs:
           export MUSIE_TEST_SONG="$RUNNER_TEMP/musica.wav"
           cargo test --release -p musie-app -- --ignored --nocapture
 
-      # As máquinas do GitHub não têm placa: o Direct3D e o Vulkan simulam uma.
+      # As máquinas do GitHub não têm placa: o Direct3D e o Vulkan simulam uma, e o Metal é virtual.
       - name: Componente da placa de vídeo
         if: success() || failure()
         timeout-minutes: 20
         run: |
           if [[ $RUNNER_OS == Windows ]]; then
             data="$LOCALAPPDATA/app.musie.desktop" runtime=onnxruntime.dll card=onnxruntime_providers_webgpu.dll
+          elif [[ $RUNNER_OS == macOS ]]; then
+            data="$HOME/Library/Application Support/app.musie.desktop"
+            runtime=libonnxruntime.dylib card=libonnxruntime_providers_webgpu.dylib
           else
             data="$HOME/.local/share/musie" runtime=libonnxruntime.so card=libonnxruntime_providers_webgpu.so
           fi
@@ -99,14 +115,21 @@ jobs:
         env:
           NO_STRIP: 1
           APPIMAGE_EXTRACT_AND_RUN: 1
+          # Assina os pacotes para o atualizador do aplicativo.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         run: |
           bash ./prepare-bundle.sh
-          npx tauri build --config ${{ matrix.config }}
+          npx tauri build --config ${{ matrix.config }} --config '{"bundle":{"createUpdaterArtifacts":true}}'
 
       - name: Instalar e abrir no Windows
         if: runner.os == 'Windows' && (success() || failure())
         shell: pwsh
         run: tools/check-windows.ps1
+
+      - name: Instalar e abrir no macOS
+        if: runner.os == 'macOS' && (success() || failure())
+        run: tools/check-macos.sh
 
       - uses: actions/upload-artifact@v7
         if: always()
@@ -117,7 +140,7 @@ jobs:
             tela.png
           if-no-files-found: warn
 
-  # Só roda ao criar uma versão, e só se os dois sistemas passarem em tudo.
+  # Só roda ao criar uma versão, e só se os três sistemas passarem em tudo.
   publicar:
     name: Publicar em Releases
     if: startsWith(github.ref, 'refs/tags/v')
@@ -141,20 +164,34 @@ jobs:
             echo "::error::A versão do aplicativo é $version, mas a tag é $GITHUB_REF_NAME"
             exit 1
           fi
-          mapfile -t files < <(find pacotes -type f \( -name '*.exe' -o -name '*.AppImage' -o -name '*.deb' \))
-          if [[ ${#files[@]} -ne 3 ]]; then
-            echo "::error::Eram esperados 3 pacotes: ${files[*]}"
+          awk -v title="## $version" '$0 == title {on = 1; next} /^## / {on = 0} on' CHANGELOG.md > notas.md
+          if ! grep -q . notas.md; then
+            echo "::error::Falta a seção $version no CHANGELOG.md"
             exit 1
           fi
-          cat > notas.md <<'NOTAS'
+          cat >> notas.md <<'NOTAS'
+          ## Qual baixar
+
           | Sistema | Arquivo |
           |---|---|
           | Windows 10 ou 11 | `.exe` |
-          | Linux, qualquer distribuição | `.AppImage` |
+          | macOS 14 ou mais novo, com chip Apple (M1 em diante) | `.dmg` |
           | Ubuntu, Debian e derivados | `.deb` |
+          | Linux, qualquer distribuição | `.AppImage` |
 
-          Na primeira abertura, o musie baixa os modelos (cerca de 360 MB). O `.exe` ainda não tem assinatura
-          digital: se o Windows mostrar um aviso, escolha "Mais informações" e "Executar assim mesmo".
+          Os outros arquivos são usados pelo atualizador. Na primeira abertura, o musie baixa os modelos (cerca de 360 MB).
+
+          **Windows:** o instalador ainda não tem assinatura digital. Se aparecer um aviso, escolha "Mais informações" e
+          "Executar assim mesmo".
+
+          **macOS (experimental):** foi testado só nas máquinas do GitHub, não em um Mac de verdade. O aplicativo não é
+          registrado na Apple, então o macOS bloqueia a primeira abertura: vá em Ajustes do Sistema > Privacidade e
+          Segurança e clique em "Abrir Mesmo Assim". Macs com processador Intel não são compatíveis.
           NOTAS
-          gh release create "$GITHUB_REF_NAME" "${files[@]}" --verify-tag --title "musie $version" \
-            --notes-file notas.md --generate-notes
+          node tools/latest-json.mjs pacotes prontos
+          mapfile -t files < <(find prontos -type f)
+          if [[ ${#files[@]} -ne 6 ]]; then
+            echo "::error::Eram esperados 6 arquivos: ${files[*]}"
+            exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" "${files[@]}" --verify-tag --title "musie $version" --notes-file notas.md

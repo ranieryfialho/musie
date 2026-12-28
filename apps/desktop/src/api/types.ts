@@ -1,4 +1,4 @@
-export const STEMS = ["vocals", "drums", "bass", "other"] as const;
+export const STEMS = ["vocals", "drums", "bass", "guitar", "piano", "other"] as const;
 export type Stem = (typeof STEMS)[number];
 
 export interface Amount {
@@ -123,9 +123,16 @@ export interface Mix {
 /** Do mais rápido ao de maior qualidade. */
 export type Model = "htdemucs" | "scnet-xl";
 
+/** Como separar uma música. */
+export interface Plan {
+  model: Model;
+  /** Põe a guitarra e o teclado em faixas próprias. */
+  split: boolean;
+}
+
 /** Item que o aplicativo baixa: um modelo ou, em `links`, os programas do YouTube. */
 export interface ModelInfo {
-  name: Model | Transcriber | "beats" | "chords" | "graphics" | "links";
+  name: Model | "htdemucs-6s" | Transcriber | "beats" | "chords" | "graphics" | "links";
   /** Tamanho do download. */
   bytes: number;
   /** Espaço ocupado, se estiver instalado. */
@@ -142,6 +149,8 @@ export interface Song {
   artist: string | null;
   duration: number;
   model: Model;
+  /** Tem guitarra e teclado em faixas próprias. */
+  split: boolean;
 }
 
 export interface PlayerState {
@@ -161,7 +170,35 @@ export interface Job {
   /** Segundos que faltam, quando já dá para estimar. */
   remaining: number | null;
   model: Model;
+  split: boolean;
+  /** Música da biblioteca que esta tarefa completa. */
+  song: string | null;
   error: string | null;
+  /** Lugar que a música vai ocupar em uma playlist. */
+  item: { playlist: number; id: number } | null;
+}
+
+export interface PlaylistItem {
+  id: number;
+  title: string;
+  artist: string | null;
+  duration: number | null;
+  /** Música da biblioteca. Nula enquanto não for separada. */
+  song: string | null;
+}
+
+export interface Playlist {
+  id: number;
+  name: string;
+  items: PlaylistItem[];
+}
+
+/** Música de um link de playlist, ainda não importada. */
+export interface LinkTrack {
+  source: string;
+  title: string;
+  artist: string | null;
+  duration: number | null;
 }
 
 export interface ExportOptions {
@@ -182,6 +219,11 @@ export interface Resolution {
   videos: Video[];
   searched: boolean;
 }
+
+/** O que há em um link. `partial` indica que o site pode ter mais músicas. */
+export type Found =
+  | ({ kind: "song" } & Resolution)
+  | { kind: "playlist"; name: string; tracks: LinkTrack[]; partial: boolean };
 
 type Unsubscribe = () => void;
 
@@ -205,13 +247,25 @@ export interface Api {
   saveMix(id: string, mix: Mix): Promise<void>;
   playerState(): Promise<PlayerState>;
   jobs(): Promise<Job[]>;
-  importSongs(paths: string[], model: Model): Promise<void>;
+  importSongs(paths: string[], plan: Plan): Promise<void>;
   linkToolsReady(): Promise<boolean>;
   installLinkTools(): Promise<void>;
-  resolveLink(link: string): Promise<Resolution>;
-  importVideo(id: string, title: string, artist: string | null, model: Model): Promise<void>;
+  resolveLink(link: string): Promise<Found>;
+  importVideo(id: string, title: string, artist: string | null, plan: Plan): Promise<void>;
+  playlists(): Promise<Playlist[]>;
+  /** Cria a playlist e põe as músicas na fila. Devolve o identificador. */
+  importPlaylist(name: string, tracks: LinkTrack[], plan: Plan): Promise<number>;
+  /** Separa as músicas que faltam. */
+  resumePlaylist(id: number, plan: Plan): Promise<void>;
+  pausePlaylist(id: number): Promise<void>;
+  renamePlaylist(id: number, name: string): Promise<void>;
+  /** Com `songs`, apaga também as músicas que não estão em outra playlist. */
+  removePlaylist(id: number, songs: boolean): Promise<void>;
+  removePlaylistItem(id: number): Promise<void>;
   /** `false` quando é preciso indicar o arquivo original de novo. */
   improveSong(id: string): Promise<boolean>;
+  /** Põe a guitarra e o teclado de uma música em faixas próprias. */
+  splitSong(id: string): Promise<void>;
   cancelJob(id: number): Promise<void>;
   models(): Promise<ModelInfo[]>;
   /** Instala os necessários que faltarem e os opcionais escolhidos. */
@@ -221,6 +275,12 @@ export interface Api {
   cancelModel(): Promise<void>;
   /** Falha se algum modelo estiver em uso. */
   removeModel(name: ModelInfo["name"]): Promise<void>;
+  /** `updatable` é falso no AppImage e em desenvolvimento, que são trocados à mão. */
+  version(): Promise<{ current: string; updatable: boolean }>;
+  /** Número da versão nova, se houver. */
+  checkUpdate(): Promise<string | null>;
+  /** Baixa, instala e abre o aplicativo de novo. */
+  installUpdate(): Promise<void>;
   exportSong(id: string, mix: Mix, options: ExportOptions, target: string): Promise<void>;
   pickSongs(): Promise<string[]>;
   pickTarget(name: string): Promise<string | null>;
@@ -228,6 +288,7 @@ export interface Api {
   onImported(listener: (song: Song) => void): Unsubscribe;
   onExportProgress(listener: (percent: number) => void): Unsubscribe;
   onModelsProgress(listener: (percent: number) => void): Unsubscribe;
+  onUpdateProgress(listener: (percent: number) => void): Unsubscribe;
   onLyricsProgress(listener: (progress: Transcribing) => void): Unsubscribe;
   onLinkToolsProgress(listener: (percent: number) => void): Unsubscribe;
   onDrop(listener: (event: { over: boolean; paths?: string[] }) => void): Unsubscribe;

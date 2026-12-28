@@ -16,6 +16,8 @@ const YT_DLP: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download"
 const DENO: &str = "https://github.com/denoland/deno/releases/latest/download";
 /// Tamanho aproximado do que é baixado: as duas páginas publicam sempre a última versão.
 pub const TOOLS_BYTES: u64 = 84_500_000;
+/// Limite de músicas por playlist: são horas de separação e muitos GB.
+pub const MAX_TRACKS: usize = 200;
 const UPDATE_EVERY: Duration = Duration::from_hours(24 * 3);
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -25,11 +27,14 @@ const ASSETS: Option<(&str, &str)> =
     Some(("yt-dlp_linux_aarch64", "deno-aarch64-unknown-linux-gnu.zip"));
 #[cfg(all(windows, target_arch = "x86_64"))]
 const ASSETS: Option<(&str, &str)> = Some(("yt-dlp.exe", "deno-x86_64-pc-windows-msvc.zip"));
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+const ASSETS: Option<(&str, &str)> = Some(("yt-dlp_macos", "deno-aarch64-apple-darwin.zip"));
 #[cfg(not(any(
     all(
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ),
+    all(target_os = "macos", target_arch = "aarch64"),
     all(windows, target_arch = "x86_64")
 )))]
 const ASSETS: Option<(&str, &str)> = None;
@@ -194,6 +199,15 @@ impl Toolbox {
 
     /// Resultado da busca do YouTube, em JSON.
     pub(crate) fn search(&self, query: &str, count: usize) -> Result<String> {
+        self.list(&format!("ytsearch{count}:{query}"))
+    }
+
+    /// Até `MAX_TRACKS` vídeos de uma playlist, em JSON.
+    pub(crate) fn playlist(&self, id: &str) -> Result<String> {
+        self.list(&format!("https://www.youtube.com/playlist?list={id}"))
+    }
+
+    fn list(&self, target: &str) -> Result<String> {
         let _using = self.using();
         ensure!(
             self.ready(),
@@ -203,8 +217,11 @@ impl Toolbox {
         self.update_if_old(&never);
         let mut output = String::new();
         let mut command = self.command();
-        command.args(["--flat-playlist", "--dump-single-json", "--"]);
-        command.arg(format!("ytsearch{count}:{query}"));
+        command
+            .args(["--flat-playlist", "--dump-single-json"])
+            .arg("--playlist-items")
+            .arg(format!("1:{MAX_TRACKS}"))
+            .args(["--", target]);
         let finished = process::run(&mut command, &never, |line| output.push_str(&line))?;
         match finished {
             Some(Finished { success: true, .. }) => Ok(output),
@@ -278,7 +295,11 @@ fn parse_progress(line: &str) -> Option<f64> {
 }
 
 /// Falhas do próprio vídeo, que uma atualização não resolve.
-const FINAL: [(&str, &str); 5] = [
+const FINAL: [(&str, &str); 6] = [
+    (
+        "playlist does not exist",
+        "essa playlist não existe ou é privada",
+    ),
     ("Private video", "esse vídeo é privado"),
     (
         "confirm your age",

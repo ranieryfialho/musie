@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
-use musie_app::{ExportOptions, Imported, Library, RUNTIME, Tools, data_dir, export};
+use musie_app::{ExportOptions, Imported, Library, Plan, RUNTIME, Tools, data_dir, export};
 use musie_domain::{Line, Mix, Model, Stem, Transcriber};
 use musie_model::Package;
 
@@ -33,6 +33,7 @@ fn imports_once_and_exports() {
     // O componente de vídeo entra mesmo sem placa, para conferir o download.
     let packages: Vec<_> = Package::ESSENTIAL
         .into_iter()
+        .chain([Package::Separation(Model::Instruments)])
         .chain(Package::GRAPHICS)
         .collect();
     installed.install(&packages, |_| Ok(())).unwrap();
@@ -48,16 +49,20 @@ fn imports_once_and_exports() {
         runtime: data.join("lib").join(RUNTIME),
     };
 
+    let plan = |split| Plan {
+        model: Model::Htdemucs,
+        split,
+    };
     let already = AtomicBool::new(true);
     let result = library
-        .import(&song, None, Model::Htdemucs, &tools, &already, |_| {})
+        .import(&song, None, plan(false), &tools, &already, |_, _| {})
         .unwrap();
     assert!(matches!(result, Imported::Cancelled));
     assert_eq!(std::fs::read_dir(root.join("songs")).unwrap().count(), 0);
 
     let running = AtomicBool::new(false);
     let Imported::Added(added) = library
-        .import(&song, None, Model::Htdemucs, &tools, &running, |_| {})
+        .import(&song, None, plan(false), &tools, &running, |_, _| {})
         .unwrap()
     else {
         panic!("deveria ser nova");
@@ -71,7 +76,7 @@ fn imports_once_and_exports() {
         &added.title
     );
     let again = library
-        .import(&song, None, Model::Htdemucs, &tools, &running, |_| {})
+        .import(&song, None, plan(false), &tools, &running, |_, _| {})
         .unwrap();
     assert!(matches!(again, Imported::AlreadyThere(song) if song == added));
     let peaks = library.peaks(&added.id).unwrap();
@@ -142,6 +147,47 @@ fn imports_once_and_exports() {
             "{name}: {seconds}"
         );
     }
+
+    let others = |library: &Library| {
+        let mut sum = Vec::new();
+        for (stem, path) in library.stems(&added.id) {
+            if matches!(stem, Stem::Guitar | Stem::Piano | Stem::Other) {
+                let audio = musie_audio::load(&path, 44_100).unwrap();
+                sum.resize(audio.frames(), 0.0);
+                for (sum, value) in sum.iter_mut().zip(&audio.channels[0]) {
+                    *sum += value;
+                }
+            }
+        }
+        sum
+    };
+    let before = others(&library);
+    let split = library
+        .import(&song, None, plan(true), &tools, &already, |_, _| {})
+        .unwrap();
+    assert!(matches!(split, Imported::Cancelled));
+    assert_eq!(library.stems(&added.id).len(), 4);
+    let split = library
+        .import(&song, None, plan(true), &tools, &running, |_, _| {})
+        .unwrap();
+    assert!(matches!(split, Imported::Added(song) if song.split));
+    assert_eq!(library.stems(&added.id).len(), 6);
+    assert_eq!(library.mix(&added.id).unwrap().tracks.len(), 6);
+    assert_eq!(library.peaks(&added.id).unwrap().len(), peaks.len() / 4 * 6);
+    // Somadas, as três faixas são a que foi dividida.
+    let after = others(&library);
+    assert_eq!(before.len(), after.len());
+    let difference = |(a, b): (&f32, &f32)| (a - b).abs();
+    let worst = before
+        .iter()
+        .zip(&after)
+        .map(difference)
+        .fold(0.0, f32::max);
+    assert!(worst < 1e-3, "{worst}");
+    let again = library
+        .import(&song, None, plan(false), &tools, &running, |_, _| {})
+        .unwrap();
+    assert!(matches!(again, Imported::AlreadyThere(song) if song.split));
 
     library.remove(&added.id).unwrap();
     assert!(library.songs().unwrap().is_empty());

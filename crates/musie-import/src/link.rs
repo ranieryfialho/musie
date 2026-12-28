@@ -6,6 +6,9 @@ use url::Url;
 pub enum Link {
     YouTube(String),
     Spotify(String),
+    YouTubeList(String),
+    /// `album` ou `playlist`, e o identificador.
+    SpotifyList(&'static str, String),
 }
 
 impl Link {
@@ -44,8 +47,15 @@ impl Link {
                     youtube(id.as_deref())
                 }
                 ["shorts" | "live" | "embed", id, ..] => youtube(Some(id)),
-                ["playlist", ..] => {
-                    bail!("playlists ainda não são aceitas; cole o link de uma música")
+                ["playlist"] => {
+                    let id = url
+                        .query_pairs()
+                        .find(|(key, _)| key == "list")
+                        .map(|(_, id)| id.into_owned());
+                    match id {
+                        Some(id) if valid_list_id(&id) => Ok(Link::YouTubeList(id)),
+                        _ => bail!("esse link do YouTube não é de uma playlist"),
+                    }
                 }
                 _ => bail!("esse link do YouTube não é de um vídeo"),
             },
@@ -56,16 +66,22 @@ impl Link {
                 };
                 match path {
                     ["track", id, ..] => spotify(id),
-                    ["album" | "playlist" | "artist", ..] => {
+                    ["album", id, ..] if valid_spotify_id(id) => {
+                        Ok(Link::SpotifyList("album", (*id).to_owned()))
+                    }
+                    ["playlist", id, ..] if valid_spotify_id(id) => {
+                        Ok(Link::SpotifyList("playlist", (*id).to_owned()))
+                    }
+                    ["artist", ..] => {
                         bail!(
-                            "álbuns, playlists e artistas ainda não são aceitos; cole o link de uma música"
+                            "artistas não são aceitos; cole o link de uma música, álbum ou playlist"
                         )
                     }
                     _ => bail!("esse link do Spotify não é de uma música"),
                 }
             }
             "spotify.link" => {
-                bail!("abra esse link curto no navegador e cole o endereço completo da música")
+                bail!("abra esse link curto no navegador e cole o endereço completo")
             }
             _ => bail!(UNKNOWN),
         }
@@ -82,11 +98,23 @@ fn youtube(id: Option<&str>) -> Result<Link> {
 }
 
 fn spotify(id: &str) -> Result<Link> {
-    if id.len() == 22 && id.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+    if valid_spotify_id(id) {
         Ok(Link::Spotify(id.to_owned()))
     } else {
         bail!("esse link do Spotify não é de uma música")
     }
+}
+
+fn valid_spotify_id(id: &str) -> bool {
+    id.len() == 22 && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
+}
+
+fn valid_list_id(id: &str) -> bool {
+    (2..=64).contains(&id.len())
+        && !id.starts_with('-')
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
 }
 
 pub fn valid_video_id(id: &str) -> bool {
@@ -127,6 +155,26 @@ mod tests {
     }
 
     #[test]
+    fn accepts_playlists_and_albums() {
+        let parse = |text: &str| Link::parse(text).unwrap();
+        assert_eq!(
+            parse("https://music.youtube.com/playlist?list=PL123_a-b&si=x"),
+            Link::YouTubeList("PL123_a-b".into())
+        );
+        let id = "4uLU6hMCjMI75M1A2tKUQC";
+        assert_eq!(
+            parse(&format!(
+                "https://open.spotify.com/intl-pt/playlist/{id}?si=x"
+            )),
+            Link::SpotifyList("playlist", id.into())
+        );
+        assert_eq!(
+            parse(&format!("https://open.spotify.com/album/{id}")),
+            Link::SpotifyList("album", id.into())
+        );
+    }
+
+    #[test]
     fn rejects_everything_else() {
         for text in [
             "",
@@ -134,8 +182,10 @@ mod tests {
             "file:///etc/passwd",
             "https://youtube.com.evil.com/watch?v=dQw4w9WgXcQ",
             "https://www.youtube.com/watch?v=--exec",
-            "https://www.youtube.com/playlist?list=PL123",
-            "https://open.spotify.com/album/4uLU6hMCjMI75M1A2tKUQC",
+            "https://www.youtube.com/playlist?list=--exec",
+            "https://www.youtube.com/playlist",
+            "https://open.spotify.com/album/../x",
+            "https://open.spotify.com/artist/4uLU6hMCjMI75M1A2tKUQC",
             "https://open.spotify.com/track/../../x",
         ] {
             assert!(Link::parse(text).is_err(), "{text}");

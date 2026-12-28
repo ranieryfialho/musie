@@ -23,7 +23,7 @@ const PROVIDER: &str = "WebGpuExecutionProvider";
 fn steps_on_processor(model: Model) -> Option<String> {
     let names = || (1..16).map(|index| format!("\nnode_lstm_{index}__2"));
     match model {
-        Model::Htdemucs => None,
+        Model::Htdemucs | Model::Instruments => None,
         Model::ScnetXl => Some(
             std::iter::once("node_lstm__2".to_owned())
                 .chain(names())
@@ -209,7 +209,7 @@ impl Device for Loaded {
         let shape = [1, 4, input.bins, input.frames];
         let spectrum = TensorRef::from_array_view((shape, input.spectrum))?;
         let outputs = match self.model {
-            Model::Htdemucs => self.session.run(ort::inputs![
+            Model::Htdemucs | Model::Instruments => self.session.run(ort::inputs![
                 "mix" => TensorRef::from_array_view(([1, 2, input.wave.len() / 2], input.wave))?,
                 "spec" => spectrum,
             ])?,
@@ -220,7 +220,7 @@ impl Device for Loaded {
         };
         Ok(Output {
             wave: match self.model {
-                Model::Htdemucs => read("wave_out")?,
+                Model::Htdemucs | Model::Instruments => read("wave_out")?,
                 Model::ScnetXl => Vec::new(),
             },
             spectrum: read("spec_out")?,

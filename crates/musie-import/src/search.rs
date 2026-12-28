@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::link::Link;
-use crate::tools::Toolbox;
+use crate::tools::{MAX_TRACKS, Toolbox};
 use musie_net as web;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -31,26 +31,95 @@ pub struct Resolution {
     pub searched: bool,
 }
 
-pub fn resolve(link: &Link, tools: &Toolbox) -> Result<Resolution> {
-    match link {
-        Link::YouTube(id) => youtube(id),
+/// Música de uma playlist, ainda não importada.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Track {
+    /// `youtube:ID` ou `spotify:track:ID`.
+    pub source: String,
+    pub title: String,
+    pub artist: Option<String>,
+    pub duration: Option<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Playlist {
+    pub name: String,
+    pub tracks: Vec<Track>,
+    /// O site pode ter mais músicas do que as listadas.
+    pub partial: bool,
+}
+
+/// O que há em um link.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Found {
+    Song(Resolution),
+    Playlist(Playlist),
+}
+
+/// A página de incorporação do Spotify não mostra mais que isto.
+const SPOTIFY_LIMIT: usize = 100;
+
+pub fn resolve(link: &Link, tools: &Toolbox) -> Result<Found> {
+    Ok(match link {
+        Link::YouTube(id) => Found::Song(youtube(id)?),
         Link::Spotify(id) => {
             let song = spotify(id)?;
-            let query = match &song.artist {
-                Some(artist) => format!("{artist} {}", song.title),
-                None => song.title.clone(),
-            };
-            let mut videos = parse_search(&tools.search(&query, 8)?)?;
-            ensure!(!videos.is_empty(), "não encontrei essa música no YouTube");
-            rank(&mut videos, &song);
-            videos.truncate(5);
-            Ok(Resolution {
+            let videos = find(&song, tools)?;
+            Found::Song(Resolution {
                 song,
                 videos,
                 searched: true,
             })
         }
-    }
+        Link::YouTubeList(id) => Found::Playlist(youtube_list(&tools.playlist(id)?)?),
+        Link::SpotifyList(kind, id) => {
+            let page = web::text(&format!("https://open.spotify.com/embed/{kind}/{id}"))
+                .context("não encontrei essa playlist no Spotify")?;
+            let list = parse_spotify_list(&page)
+                .context("o Spotify não mostrou essa playlist; confira se ela é pública")?;
+            Found::Playlist(list)
+        }
+    })
+}
+
+/// Gravações de uma música no YouTube, da mais provável à menos provável.
+pub fn find(song: &SongInfo, tools: &Toolbox) -> Result<Vec<Video>> {
+    let query = match &song.artist {
+        Some(artist) => format!("{artist} {}", song.title),
+        None => song.title.clone(),
+    };
+    let mut videos = parse_search(&tools.search(&query, 8)?)?;
+    ensure!(!videos.is_empty(), "não encontrei essa música no YouTube");
+    rank(&mut videos, song);
+    videos.truncate(5);
+    Ok(videos)
+}
+
+fn youtube_list(json: &str) -> Result<Playlist> {
+    let data: Value = serde_json::from_str(json).context("resposta inesperada do YouTube")?;
+    let mut seen = std::collections::HashSet::new();
+    let tracks: Vec<_> = parse_search(json)?
+        .into_iter()
+        // Vídeos privados ou apagados continuam na lista, sem duração.
+        .filter(|video| video.duration.is_some() && seen.insert(video.id.clone()))
+        .map(|video| Track {
+            source: format!("youtube:{}", video.id),
+            title: video.title,
+            artist: video.channel,
+            duration: video.duration,
+        })
+        .collect();
+    ensure!(
+        !tracks.is_empty(),
+        "essa playlist não tem músicas disponíveis"
+    );
+    let total = data["playlist_count"].as_u64().unwrap_or_default();
+    Ok(Playlist {
+        name: data["title"].as_str().unwrap_or("Playlist").to_owned(),
+        partial: total > MAX_TRACKS as u64,
+        tracks,
+    })
 }
 
 fn youtube(id: &str) -> Result<Resolution> {
@@ -111,12 +180,48 @@ fn spotify(id: &str) -> Result<SongInfo> {
     })
 }
 
-fn parse_spotify(page: &str) -> Option<SongInfo> {
+/// Dados do item mostrado em uma página de incorporação.
+fn spotify_entity(page: &str) -> Option<Value> {
     let (_, rest) = page.split_once("id=\"__NEXT_DATA__\"")?;
     let (_, rest) = rest.split_once('>')?;
     let (json, _) = rest.split_once("</script>")?;
-    let data: Value = serde_json::from_str(json).ok()?;
-    let entity = data.pointer("/props/pageProps/state/data/entity")?;
+    let mut data: Value = serde_json::from_str(json).ok()?;
+    data.pointer_mut("/props/pageProps/state/data/entity")
+        .map(Value::take)
+}
+
+fn parse_spotify_list(page: &str) -> Option<Playlist> {
+    let entity = spotify_entity(page)?;
+    let list = entity["trackList"].as_array()?;
+    let mut seen = std::collections::HashSet::new();
+    let tracks: Vec<_> = list
+        .iter()
+        .filter_map(|track| {
+            let source = track["uri"].as_str()?;
+            if !source.starts_with("spotify:track:") || !seen.insert(source) {
+                return None;
+            }
+            // Os nomes dos artistas vêm separados por espaços inseparáveis.
+            let artist = track["subtitle"]
+                .as_str()
+                .map(|names| names.replace('\u{a0}', " "));
+            Some(Track {
+                source: source.to_owned(),
+                title: track["title"].as_str()?.to_owned(),
+                artist: artist.filter(|names| !names.is_empty()),
+                duration: track["duration"].as_f64().map(|time| time / 1000.0),
+            })
+        })
+        .collect();
+    (!tracks.is_empty()).then(|| Playlist {
+        name: entity["name"].as_str().unwrap_or("Playlist").to_owned(),
+        partial: list.len() >= SPOTIFY_LIMIT,
+        tracks,
+    })
+}
+
+fn parse_spotify(page: &str) -> Option<SongInfo> {
+    let entity = spotify_entity(page)?;
     let artists: Vec<&str> = entity["artists"]
         .as_array()?
         .iter()
@@ -280,6 +385,40 @@ mod tests {
         };
         assert_eq!(parse_spotify(page), Some(expected));
         assert_eq!(parse_spotify("<html></html>"), None);
+    }
+
+    #[test]
+    fn reads_a_spotify_playlist() {
+        let page = r#"<script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"state":{"data":
+            {"entity":{"name":"Ensaio","trackList":[
+              {"uri":"spotify:track:a","title":"Canção","subtitle":"A,\u00a0B","duration":1500},
+              {"uri":"spotify:episode:b","title":"Podcast"},
+              {"uri":"spotify:track:a","title":"Canção"}]}}}}}}</script>"#;
+        let track = Track {
+            source: "spotify:track:a".into(),
+            title: "Canção".into(),
+            artist: Some("A, B".into()),
+            duration: Some(1.5),
+        };
+        let expected = Playlist {
+            name: "Ensaio".into(),
+            tracks: vec![track],
+            partial: false,
+        };
+        assert_eq!(parse_spotify_list(page), Some(expected));
+    }
+
+    #[test]
+    fn reads_a_youtube_playlist() {
+        let json = r#"{"title":"Lista","playlist_count":300,"entries":[
+            {"id":"aaaaaaaaaaa","title":"[Private video]"},
+            {"id":"bbbbbbbbbbb","title":"Música","channel":"Banda - Topic","duration":10}]}"#;
+        let list = youtube_list(json).unwrap();
+        assert_eq!(list.name, "Lista");
+        assert!(list.partial);
+        assert_eq!(list.tracks.len(), 1);
+        assert_eq!(list.tracks[0].source, "youtube:bbbbbbbbbbb");
+        assert_eq!(list.tracks[0].artist.as_deref(), Some("Banda"));
     }
 
     #[test]

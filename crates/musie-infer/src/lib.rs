@@ -11,15 +11,23 @@ use musie_domain::{Model, Place, Refusal, Stem};
 use runner::{Input, Loaded, Loader, Runner};
 use spectrum::Spectrum;
 
-/// Ordem das faixas na saída dos dois modelos.
+/// Ordem das faixas na saída dos modelos que separam a música inteira.
 const STEMS: [Stem; 4] = [Stem::Drums, Stem::Bass, Stem::Other, Stem::Vocals];
+
+/// Quantas faixas o modelo devolve e as que interessam, com a posição de cada uma.
+fn outputs(model: Model) -> (usize, Vec<(usize, Stem)>) {
+    match model {
+        Model::Htdemucs | Model::ScnetXl => (4, STEMS.into_iter().enumerate().collect()),
+        Model::Instruments => (6, vec![(4, Stem::Guitar), (5, Stem::Piano)]),
+    }
+}
 
 pub type Channels = [Vec<f32>; 2];
 
 /// Amostras que o modelo processa por vez.
 const fn segment_size(model: Model) -> usize {
     match model {
-        Model::Htdemucs => 343_980,
+        Model::Htdemucs | Model::Instruments => 343_980,
         Model::ScnetXl => 475 * 1024,
     }
 }
@@ -65,7 +73,8 @@ impl Separator {
         })
     }
 
-    /// Separa um áudio estéreo de 44,1 kHz. `progress` recebe o andamento.
+    /// Separa um áudio estéreo de 44,1 kHz. `progress` recebe o andamento. As faixas
+    /// somadas dão o áudio de volta em `Model::Instruments`, em que `Stem::Other` é o resto.
     pub fn separate(
         &mut self,
         mix: &Channels,
@@ -80,7 +89,7 @@ impl Separator {
         let segment_size = segment_size(self.loader.model);
         let stride = segment_size / 4 * 3;
         let (mean, deviation) = match self.loader.model {
-            Model::Htdemucs => loudness(mix),
+            Model::Htdemucs | Model::Instruments => loudness(mix),
             Model::ScnetXl => (0.0, 1.0),
         };
         let normalized = mix.each_ref().map(|channel| {
@@ -89,7 +98,8 @@ impl Separator {
                 .map(|v| (v - mean) / deviation)
                 .collect::<Vec<_>>()
         });
-        let mut output: Vec<Channels> = STEMS
+        let (count, wanted) = outputs(self.loader.model);
+        let mut output: Vec<Channels> = wanted
             .iter()
             .map(|_| [vec![0.0; length], vec![0.0; length]])
             .collect();
@@ -123,8 +133,8 @@ impl Separator {
             let size = segment_size.min(length - offset);
             let margin = (segment_size - size) / 2;
             let segment = extract(&normalized, offset as isize - margin as isize, segment_size);
-            let separated = run_segment(&mut runner, &mut self.spectrum, &segment)?;
-            for (stem, channels) in output.iter_mut().enumerate() {
+            let separated = run_segment(&mut runner, &mut self.spectrum, &segment, count)?;
+            for ((stem, _), channels) in wanted.iter().zip(&mut output) {
                 for (channel, target) in channels.iter_mut().enumerate() {
                     let start = (stem * 2 + channel) * segment_size + margin;
                     let source = &separated[start..start + size];
@@ -144,15 +154,33 @@ impl Separator {
                 *value = *value / weight * deviation + mean;
             }
         }
-        Ok(STEMS.into_iter().zip(output).collect())
+        let stems = wanted.into_iter().map(|(_, stem)| stem);
+        let mut stems: Vec<_> = stems.zip(output).collect();
+        if self.loader.model == Model::Instruments {
+            let rest = remainder(mix, &stems);
+            stems.push((Stem::Other, rest));
+        }
+        Ok(stems)
     }
 }
 
-/// Recebe os dois canais em sequência e devolve as quatro faixas, também em sequência.
+/// O que sobra da música sem as faixas dadas.
+fn remainder(mix: &Channels, stems: &[(Stem, Channels)]) -> Channels {
+    let mut rest = mix.clone();
+    for (_, stem) in stems {
+        for (rest, stem) in rest.iter_mut().flatten().zip(stem.iter().flatten()) {
+            *rest -= stem;
+        }
+    }
+    rest
+}
+
+/// Recebe os dois canais em sequência e devolve as `count` faixas, também em sequência.
 fn run_segment<L: FnMut() -> Result<Loaded>>(
     runner: &mut Runner<Loaded, L>,
     spectrum: &mut Spectrum,
     mix: &[f32],
+    count: usize,
 ) -> Result<Vec<f32>> {
     let size = mix.len() / 2;
     let plane = spectrum.plane();
@@ -169,10 +197,10 @@ fn run_segment<L: FnMut() -> Result<Loaded>>(
     })?;
     let mut result = output.wave;
     if result.is_empty() {
-        result.resize(8 * size, 0.0);
+        result.resize(2 * count * size, 0.0);
     }
     ensure!(
-        output.spectrum.len() == 16 * plane && result.len() == 8 * size,
+        output.spectrum.len() == 4 * count * plane && result.len() == 2 * count * size,
         "o modelo devolveu um formato inesperado"
     );
     for (planes, signal) in output
@@ -229,6 +257,16 @@ mod tests {
         assert_eq!(&segment[5..15], &[1.0; 10]);
         assert_eq!(segment[15], 0.0);
         assert_eq!(segment[45], 2.0);
+    }
+
+    #[test]
+    fn the_remainder_completes_the_mix() {
+        let mix = [vec![1.0, 2.0], vec![3.0, 4.0]];
+        let stems = [
+            (Stem::Guitar, [vec![0.5, 0.0], vec![1.0, 1.0]]),
+            (Stem::Piano, [vec![0.0, 1.5], vec![1.0, 0.0]]),
+        ];
+        assert_eq!(remainder(&mix, &stems), [vec![0.5, 0.5], vec![1.0, 3.0]]);
     }
 
     #[test]

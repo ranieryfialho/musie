@@ -4,6 +4,8 @@ export const STEM_NAMES: Record<Stem, string> = {
   vocals: "Voz",
   drums: "Bateria",
   bass: "Baixo",
+  guitar: "Guitarra",
+  piano: "Teclado",
   other: "Outros",
 };
 
@@ -13,6 +15,7 @@ export const MODEL_NAMES: Record<ModelInfo["name"], string> = {
   chords: "Acordes e tom",
   graphics: "Uso da placa de vídeo",
   "whisper-small": "Reconhecimento de letra",
+  "htdemucs-6s": "Guitarra e teclado à parte",
   "scnet-xl": "Separação em alta qualidade",
   "whisper-turbo": "Reconhecimento de letra em alta qualidade",
   links: "Links do YouTube e do Spotify",
@@ -23,6 +26,7 @@ export const MODEL_HINTS: Record<ModelInfo["name"], string> = {
   chords: "Reconhece os acordes de cada música.",
   graphics: "Acelera a separação.",
   "whisper-small": "Reconhece o que é cantado.",
+  "htdemucs-6s": "Separa em 6 faixas em vez de 4.",
   "scnet-xl": "Voz e bateria mais limpas, mas bem mais lenta.",
   "whisper-turbo": "Erra menos palavras, mas bem mais lento.",
   links: "Baixa o áudio do YouTube.",
@@ -32,6 +36,14 @@ export function time(seconds: number): string {
   const whole = Math.max(0, Math.floor(seconds));
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
 }
+
+/** Duração longa, como “1 h 12 min”. */
+export const length = (seconds: number) => {
+  const minutes = Math.max(1, Math.round(seconds / 60));
+  const hours = Math.floor(minutes / 60);
+  return hours ? `${hours} h ${minutes % 60} min` : `${minutes} min`;
+};
+export const count = (songs: number) => (songs === 1 ? "1 música" : `${songs} músicas`);
 
 /** Tempo que falta, arredondado para cima. */
 export const left = (seconds: number) =>

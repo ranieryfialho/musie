@@ -8,7 +8,7 @@ use std::time::Instant;
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use musie_app::{Library, Outcome};
-use musie_domain::{Model, SeparationRequest, StemFormat, WorkerEvent};
+use musie_domain::{Model, SeparationRequest, Stem, StemFormat, WorkerEvent};
 
 #[derive(Parser)]
 #[command(
@@ -43,6 +43,9 @@ struct SeparateArgs {
     /// Qualidade: "alta" separa melhor, mas demora umas cinco vezes mais
     #[arg(short, long, value_enum, default_value_t = Quality::Rapida)]
     quality: Quality,
+    /// Põe a guitarra e o teclado em faixas próprias
+    #[arg(short, long)]
+    instrumentos: bool,
     /// Biblioteca do ONNX Runtime (padrão: pasta de dados do musie)
     #[arg(long, env = "MUSIE_RUNTIME")]
     runtime: Option<PathBuf>,
@@ -100,9 +103,29 @@ fn separate(args: SeparateArgs) -> Result<ExitCode> {
 
     let started = Instant::now();
     let interactive = std::io::stderr().is_terminal();
-    let result = musie_app::separate(&worker, &request, &cancelled, |event| {
-        show(event, interactive)
-    });
+    let run = |request: &SeparationRequest| {
+        musie_app::separate(&worker, request, &cancelled, |event| {
+            show(event, interactive);
+        })
+    };
+    let mut result = run(&request);
+    if args.instrumentos
+        && let Ok(Outcome::Finished { stems: basic, .. }) = &result
+    {
+        let model = Model::Instruments;
+        let input = request.output_dir.join("outros.wav");
+        let mut outcome = run(&SeparationRequest {
+            input,
+            model,
+            model_path: model_path(&data, model)?,
+            ..request.clone()
+        });
+        if let Ok(Outcome::Finished { stems, .. }) = &mut outcome {
+            let others = basic.iter().filter(|file| file.stem != Stem::Other);
+            stems.splice(0..0, others.cloned());
+        }
+        result = outcome;
+    }
     if interactive {
         eprintln!();
     }

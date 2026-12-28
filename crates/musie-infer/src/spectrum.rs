@@ -28,7 +28,7 @@ impl Spectrum {
         let mut planner = RealFftPlanner::new();
         let (window, pad, bins, frames) = match model {
             // O Demucs usa Hann e descarta a frequência mais alta.
-            Model::Htdemucs => (
+            Model::Htdemucs | Model::Instruments => (
                 (0..FFT_SIZE)
                     .map(|i| {
                         let phase = std::f64::consts::TAU * i as f64 / FFT_SIZE as f64;
@@ -49,7 +49,7 @@ impl Spectrum {
         };
         let energy = match model {
             // Hann ao quadrado com 75% de sobreposição soma sempre 1,5.
-            Model::Htdemucs => vec![1.5; samples],
+            Model::Htdemucs | Model::Instruments => vec![1.5; samples],
             Model::ScnetXl => (0..samples)
                 .map(|sample| {
                     let position = sample + pad;

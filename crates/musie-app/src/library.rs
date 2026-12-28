@@ -11,7 +11,8 @@ use musie_domain::{
     Stem, StemFormat, Transcriber, TranscriptionRequest, WorkerEvent,
 };
 use musie_model::Package;
-use musie_store::{Song, Store};
+use musie_store::{Item, Playlist, Song, Store};
+use serde::{Deserialize, Serialize};
 
 use crate::separation::{Outcome, analyze, separate, transcribe};
 
@@ -37,6 +38,14 @@ pub struct Origin {
     pub source: String,
     pub title: String,
     pub artist: Option<String>,
+}
+
+/// Como separar uma música.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Plan {
+    pub model: Model,
+    /// Põe a guitarra e o teclado em faixas próprias.
+    pub split: bool,
 }
 
 pub enum Imported {
@@ -174,17 +183,59 @@ impl Library {
     }
 
     pub fn songs(&self) -> Result<Vec<Song>> {
-        self.store().songs()
+        let songs = self.store().songs()?;
+        Ok(songs.into_iter().map(|song| self.described(song)).collect())
     }
 
     pub fn song(&self, id: &str) -> Result<Song> {
         self.store()
             .song(id)?
+            .map(|song| self.described(song))
             .context("música não encontrada na biblioteca")
     }
 
     pub fn song_from(&self, source: &str) -> Result<Option<Song>> {
-        self.store().song_from(source)
+        let song = self.store().song_from(source)?;
+        Ok(song.map(|song| self.described(song)))
+    }
+
+    pub fn playlists(&self) -> Result<Vec<Playlist>> {
+        self.store().playlists()
+    }
+
+    pub fn add_playlist(&self, name: &str, items: &[Item]) -> Result<i64> {
+        ensure!(!items.is_empty(), "escolha pelo menos uma música");
+        self.store().add_playlist(playlist_name(name)?, items)
+    }
+
+    pub fn rename_playlist(&self, id: i64, name: &str) -> Result<()> {
+        self.store().rename_playlist(id, playlist_name(name)?)
+    }
+
+    /// Com `songs`, apaga também as músicas que não estão em outra playlist.
+    pub fn remove_playlist(&self, id: i64, songs: bool) -> Result<()> {
+        if songs {
+            let exclusive = self.store().exclusive_songs(id)?;
+            for song in exclusive {
+                self.remove(&song)?;
+            }
+        }
+        self.store().remove_playlist(id)
+    }
+
+    /// Itens que ainda não viraram músicas da biblioteca.
+    pub fn pending_items(&self, playlist: i64) -> Result<Vec<Item>> {
+        let mut items = self.store().items(playlist)?;
+        items.retain(|item| item.song.is_none());
+        Ok(items)
+    }
+
+    pub fn set_item_song(&self, item: i64, song: &str) -> Result<()> {
+        self.store().set_item_song(item, song)
+    }
+
+    pub fn remove_item(&self, item: i64) -> Result<()> {
+        self.store().remove_item(item)
     }
 
     /// De onde a música veio: `youtube:ID` ou `file:/caminho`.
@@ -198,7 +249,8 @@ impl Library {
     }
 
     pub fn mix(&self, id: &str) -> Result<Mix> {
-        self.store().mix(id)
+        let mix = self.store().mix(id)?;
+        Ok(mix.with_stems(self.stems(id).into_iter().map(|(stem, _)| stem)))
     }
 
     pub fn save_mix(&self, id: &str, mix: &Mix) -> Result<()> {
@@ -308,16 +360,22 @@ impl Library {
     }
 
     fn stem_path(&self, id: &str, stem: Stem) -> PathBuf {
-        self.song_dir(id).join(format!("{}.wav", stem.file_stem()))
+        track(&self.song_dir(id), stem)
     }
 
     pub fn stems(&self, id: &str) -> Vec<(Stem, PathBuf)> {
-        Stem::ALL
-            .map(|stem| (stem, self.stem_path(id, stem)))
-            .to_vec()
+        let stems: &[Stem] = if self.stem_path(id, Stem::Guitar).is_file() {
+            &Stem::ALL
+        } else {
+            &Stem::BASIC
+        };
+        stems
+            .iter()
+            .map(|stem| (*stem, self.stem_path(id, *stem)))
+            .collect()
     }
 
-    /// Formas de onda concatenadas na ordem de `Stem::ALL`, todas do mesmo tamanho.
+    /// Formas de onda concatenadas na ordem de `stems`, todas do mesmo tamanho.
     pub fn peaks(&self, id: &str) -> Result<Vec<u8>> {
         let mut all = Vec::new();
         for (_, path) in self.stems(&self.song(id)?.id) {
@@ -336,73 +394,58 @@ impl Library {
         }
     }
 
-    /// Separa e guarda uma música. O mesmo arquivo só é processado de novo se `model`
-    /// for melhor que o usado antes; nesse caso, as faixas são trocadas e os ajustes ficam.
+    /// Separa e guarda uma música. O mesmo arquivo só é processado de novo se faltar algo
+    /// do que `plan` pede; nesse caso, as faixas são trocadas e os ajustes ficam.
     pub fn import(
         &self,
         input: &Path,
         origin: Option<&Origin>,
-        model: Model,
+        plan: Plan,
         tools: &Tools,
         cancelled: &AtomicBool,
-        on_event: impl FnMut(&WorkerEvent),
+        mut on_event: impl FnMut(Model, &WorkerEvent),
     ) -> Result<Imported> {
-        let model_path = self.model_path(Package::Separation(model));
-        ensure!(
-            self.installed(Package::Separation(model)),
-            "o modelo de separação ainda não foi instalado"
-        );
+        let Plan { model, mut split } = plan;
         let mut hasher = blake3::Hasher::new();
         let file = fs::File::open(input)
             .with_context(|| format!("não foi possível abrir {}", input.display()))?;
         hasher.update_reader(file)?;
         // O prefixo vem da primeira versão, que só tinha esse modelo.
         let id = format!("htdemucs-{}", &hasher.finalize().to_hex()[..32]);
-        let mut existing = self.store().song(&id)?;
+        let mut existing = self.store().song(&id)?.map(|song| self.described(song));
         if let (None, Some(origin)) = (&existing, origin) {
             existing = self.song_from(&origin.source)?;
         }
-        if let Some(song) = existing.take_if(|song| quality(song) >= Some(model)) {
-            return Ok(Imported::AlreadyThere(song));
+        if let Some(song) = &existing {
+            if quality(song) >= Some(model) {
+                return self.complete(song, split, tools, cancelled, on_event);
+            }
+            split |= song.split;
+        }
+        self.require(model)?;
+        if split {
+            self.require(Model::Instruments)?;
         }
 
-        let output_dir = match &existing {
-            Some(song) => self.song_dir(&song.id).with_extension(NEW),
-            None => self.song_dir(&id),
-        };
-        let request = SeparationRequest {
-            input: input.to_owned(),
-            output_dir,
-            model,
-            model_path,
-            runtime: tools.runtime.clone(),
-            threads: 0,
-            graphics: self.graphics_library(),
-            format: StemFormat::Library,
-        };
+        let id = existing.as_ref().map_or(id, |song| song.id.clone());
         let Some(_working) = self.wait_turn(cancelled) else {
             return Ok(Imported::Cancelled);
         };
-        let result = separate(&tools.worker, &request, cancelled, on_event);
-        let frames = match result {
-            Ok(Outcome::Finished { frames, .. }) => frames,
-            other => {
-                // Só remove se vazia: nada incompleto chega à pasta final.
-                let _ = fs::remove_dir(&request.output_dir);
-                return other.map(|_| Imported::Cancelled);
-            }
+        let new = NewTracks::create(self.song_dir(&id).with_extension(NEW))?;
+        let mut run = |input: &Path, model| {
+            let request = self.request(input, &new.0, model, tools);
+            separate(&tools.worker, &request, cancelled, |event| {
+                on_event(model, event);
+            })
         };
+        let Outcome::Finished { frames, .. } = run(input, model)? else {
+            return Ok(Imported::Cancelled);
+        };
+        if split && let Outcome::Cancelled = run(&track(&new.0, Stem::Other), Model::Instruments)? {
+            return Ok(Imported::Cancelled);
+        }
+        self.swap(&id, &new)?;
         if let Some(mut song) = existing {
-            let (current, old) = (
-                self.song_dir(&song.id),
-                self.song_dir(&song.id).with_extension(OLD),
-            );
-            if let Some(action) = self.replacing.get() {
-                action(&song.id);
-            }
-            insist(|| fs::rename(&current, &old))?;
-            insist(|| fs::rename(&request.output_dir, &current))?;
-            let _ = fs::remove_dir_all(&old);
             self.store().set_model(&song.id, model.name())?;
             song.model = model.name().into();
             return Ok(Imported::Added(song));
@@ -428,14 +471,141 @@ impl Library {
             artist,
             duration: frames as f64 / f64::from(SAMPLE_RATE),
             model: model.name().into(),
+            split,
         };
         self.store().add(&song, source.as_deref())?;
         Ok(Imported::Added(song))
     }
 
+    /// Põe a guitarra e o teclado em faixas próprias, se `split` pedir e ainda não estiverem.
+    /// Usa a faixa "outros", então dispensa o áudio original.
+    pub fn complete(
+        &self,
+        song: &Song,
+        split: bool,
+        tools: &Tools,
+        cancelled: &AtomicBool,
+        mut on_event: impl FnMut(Model, &WorkerEvent),
+    ) -> Result<Imported> {
+        if !split || song.split {
+            return Ok(Imported::AlreadyThere(song.clone()));
+        }
+        let model = Model::Instruments;
+        self.require(model)?;
+        let Some(_working) = self.wait_turn(cancelled) else {
+            return Ok(Imported::Cancelled);
+        };
+        let current = self.song_dir(&song.id);
+        let new = NewTracks::create(current.with_extension(NEW))?;
+        for stem in [Stem::Vocals, Stem::Drums, Stem::Bass] {
+            let from = track(&current, stem);
+            for extension in ["wav", "peaks"] {
+                let from = from.with_extension(extension);
+                let to = track(&new.0, stem).with_extension(extension);
+                fs::hard_link(&from, &to)
+                    .or_else(|_| fs::copy(&from, &to).map(|_| ()))
+                    .context("não foi possível copiar as faixas")?;
+            }
+        }
+        let request = self.request(&track(&current, Stem::Other), &new.0, model, tools);
+        let outcome = separate(&tools.worker, &request, cancelled, |event| {
+            on_event(model, event);
+        })?;
+        if let Outcome::Cancelled = outcome {
+            return Ok(Imported::Cancelled);
+        }
+        self.swap(&song.id, &new)?;
+        Ok(Imported::Added(Song {
+            split: true,
+            ..song.clone()
+        }))
+    }
+
+    fn require(&self, model: Model) -> Result<()> {
+        ensure!(
+            self.installed(Package::Separation(model)),
+            match model {
+                Model::Instruments => "o modelo de guitarra e teclado ainda não foi instalado",
+                _ => "o modelo de separação ainda não foi instalado",
+            }
+        );
+        Ok(())
+    }
+
+    fn request(
+        &self,
+        input: &Path,
+        output_dir: &Path,
+        model: Model,
+        tools: &Tools,
+    ) -> SeparationRequest {
+        SeparationRequest {
+            input: input.to_owned(),
+            output_dir: output_dir.to_owned(),
+            model,
+            model_path: self.model_path(Package::Separation(model)),
+            runtime: tools.runtime.clone(),
+            threads: 0,
+            graphics: self.graphics_library(),
+            format: StemFormat::Library,
+        }
+    }
+
+    /// Troca as faixas de uma música pelas novas.
+    fn swap(&self, id: &str, new: &NewTracks) -> Result<()> {
+        let current = self.song_dir(id);
+        let old = current.with_extension(OLD);
+        if current.exists() {
+            if let Some(action) = self.replacing.get() {
+                action(id);
+            }
+            insist(|| fs::rename(&current, &old))?;
+        }
+        insist(|| fs::rename(&new.0, &current))?;
+        let _ = fs::remove_dir_all(&old);
+        Ok(())
+    }
+
+    /// Completa o que o banco não sabe.
+    fn described(&self, song: Song) -> Song {
+        Song {
+            split: self.stem_path(&song.id, Stem::Guitar).is_file(),
+            ..song
+        }
+    }
+
     fn song_dir(&self, id: &str) -> PathBuf {
         self.root.join("songs").join(id)
     }
+}
+
+/// Pasta de faixas ainda incompletas, apagada se a separação não terminar.
+struct NewTracks(PathBuf);
+
+impl NewTracks {
+    fn create(path: PathBuf) -> Result<Self> {
+        erase(&path)?;
+        fs::create_dir(&path)
+            .with_context(|| format!("não foi possível criar {}", path.display()))?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for NewTracks {
+    fn drop(&mut self) {
+        // Depois da troca, a pasta já tem outro nome.
+        let _ = erase(&self.0);
+    }
+}
+
+fn track(dir: &Path, stem: Stem) -> PathBuf {
+    dir.join(format!("{}.wav", stem.file_stem()))
+}
+
+fn playlist_name(name: &str) -> Result<&str> {
+    let name = name.trim();
+    ensure!(!name.is_empty(), "dê um nome à playlist");
+    Ok(name)
 }
 
 fn disk_usage(path: &Path) -> io::Result<u64> {

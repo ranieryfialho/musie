@@ -10,5 +10,5 @@ mod search;
 mod tools;
 
 pub use link::Link;
-pub use search::{Resolution, SongInfo, Video, resolve};
+pub use search::{Found, Playlist, Resolution, SongInfo, Track, Video, find, resolve};
 pub use tools::{Downloaded, TOOLS_BYTES, Toolbox};

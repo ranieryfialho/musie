@@ -1,11 +1,18 @@
 import { Link, Music, Plus, Search, Sparkles, Trash2, X } from "lucide-react";
 import { useState } from "react";
-import type { Job, Model, Song } from "./api";
+import type { Job, Model, Plan, Playlist, Song } from "./api";
 import { Menu } from "./controls";
-import { left, time } from "./format";
+import { count, left, time } from "./format";
+import { Playlists } from "./Playlists";
+
+export type Tab = "songs" | "playlists";
 
 interface Props {
   songs: Song[] | null;
+  playlists: Playlist[];
+  tab: Tab;
+  onTab(tab: Tab): void;
+  onPlaylist(id: number): void;
   jobs: Job[];
   /** Todos os modelos necessários estão instalados. */
   ready: boolean;
@@ -13,8 +20,8 @@ interface Props {
   onOpen(id: string): void;
   onImport(): void;
   onLink(): void;
-  model: Model;
-  onModel(model: Model): void;
+  plan: Plan;
+  onPlan(plan: Plan): void;
   onImprove(song: Song): void;
   onCancel(id: number): void;
   onRemove(id: string): void;
@@ -32,7 +39,10 @@ const QUALITIES: { model: Model; name: string; hint: string }[] = [
 const plain = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
 export function Library(props: Props) {
-  const { songs, jobs, ready } = props;
+  const { songs, ready, tab } = props;
+  // As músicas de playlists aparecem dentro delas; aqui, só a que está sendo separada.
+  const jobs = props.jobs.filter((job) => !job.item || job.status === "running");
+  const waiting = props.jobs.filter((job) => job.item && job.status === "queued").length;
   const [query, setQuery] = useState("");
   const [removing, setRemoving] = useState<string | null>(null);
   const shown = songs?.filter((song) => plain(`${song.title} ${song.artist ?? ""}`).includes(plain(query)));
@@ -45,18 +55,19 @@ export function Library(props: Props) {
           <Search size={16} aria-hidden />
           <input
             type="search"
-            placeholder="Buscar música ou artista"
-            aria-label="Buscar música ou artista"
+            placeholder={tab === "songs" ? "Buscar música ou artista" : "Buscar playlist"}
+            aria-label="Buscar"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
         </label>
         <Menu
-          title="Qualidade da separação"
+          title="Opções da separação"
           className="pill quality"
           label={
             <>
-              <Sparkles size={16} aria-hidden /> {QUALITIES.find(({ model }) => model === props.model)?.name}
+              <Sparkles size={16} aria-hidden /> {QUALITIES.find(({ model }) => model === props.plan.model)?.name}
+              {props.plan.split && " · 6 faixas"}
             </>
           }
         >
@@ -67,8 +78,8 @@ export function Library(props: Props) {
                 <input
                   type="radio"
                   name="qualidade"
-                  checked={props.model === model}
-                  onChange={() => props.onModel(model)}
+                  checked={props.plan.model === model}
+                  onChange={() => props.onPlan({ ...props.plan, model })}
                 />
                 <span>
                   <strong>{name}</strong>
@@ -76,6 +87,22 @@ export function Library(props: Props) {
                 </span>
               </label>
             ))}
+          </div>
+          <div className="qualities extra">
+            <label>
+              <input
+                type="checkbox"
+                checked={props.plan.split}
+                onChange={(event) => props.onPlan({ ...props.plan, split: event.target.checked })}
+              />
+              <span>
+                <strong>6 faixas, com guitarra e teclado</strong>
+                <small>
+                  Guitarra e violão ficam juntos em uma faixa; piano e teclado, em outra. Em algumas músicas o
+                  teclado continua quase todo em “outros”. Demora mais e baixa 55 MB na primeira vez.
+                </small>
+              </span>
+            </label>
           </div>
         </Menu>
         <button type="button" className="secondary" onClick={props.onLink} disabled={!ready}>
@@ -95,7 +122,25 @@ export function Library(props: Props) {
         </section>
       )}
 
-      <ul className="songs">
+      <div className="tabs" role="group" aria-label="Mostrar">
+        <button type="button" aria-pressed={tab === "songs"} onClick={() => props.onTab("songs")}>
+          Músicas {!!songs?.length && <span className="muted">{songs.length}</span>}
+        </button>
+        <button type="button" aria-pressed={tab === "playlists"} onClick={() => props.onTab("playlists")}>
+          Playlists {props.playlists.length > 0 && <span className="muted">{props.playlists.length}</span>}
+        </button>
+      </div>
+
+      {tab === "playlists" && (
+        <Playlists
+          playlists={props.playlists.filter((list) => plain(list.name).includes(plain(query)))}
+          empty={props.playlists.length === 0}
+          jobs={props.jobs}
+          onOpen={props.onPlaylist}
+        />
+      )}
+
+      <ul className="songs" hidden={tab !== "songs"}>
         {jobs.map((job) => (
           <li key={`job-${job.id}`} className={`song job ${job.status}`}>
             <span className="cover">
@@ -119,6 +164,7 @@ export function Library(props: Props) {
             </button>
           </li>
         ))}
+        {waiting > 0 && <li className="waiting muted">Mais {count(waiting)} de playlists na fila</li>}
         {shown?.map((song) => (
           <li key={song.id} className="song">
             <button type="button" className="song-open" onClick={() => props.onOpen(song.id)}>
@@ -129,6 +175,7 @@ export function Library(props: Props) {
                 <strong>{song.title}</strong>
                 <small>{song.artist ?? "Artista desconhecido"}</small>
               </span>
+              {song.split && <span className="badge">6 faixas</span>}
               {song.model === "scnet-xl" && <span className="badge">Alta qualidade</span>}
               <span className="muted">{time(song.duration)}</span>
             </button>
@@ -173,13 +220,13 @@ export function Library(props: Props) {
         ))}
       </ul>
 
-      {songs?.length === 0 && jobs.length === 0 && ready && (
+      {tab === "songs" && songs?.length === 0 && jobs.length === 0 && ready && (
         <div className="empty">
           <h2>Nenhuma música ainda</h2>
           <p>Arraste um arquivo, use “Adicionar” ou cole um link do YouTube ou do Spotify. A separação leva alguns minutos.</p>
         </div>
       )}
-      {!!songs?.length && shown?.length === 0 && <p className="empty">Nada encontrado para “{query}”.</p>}
+      {tab === "songs" && !!songs?.length && shown?.length === 0 && <p className="empty">Nada encontrado para “{query}”.</p>}
     </main>
   );
 }

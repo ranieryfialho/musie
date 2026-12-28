@@ -9,14 +9,23 @@ pub struct Analysis {
     pub beats: Vec<Beat>,
 }
 
+impl Analysis {
+    /// Batidas para o metrônomo. Sem andamento, elas só servem para mostrar os acordes.
+    pub fn pulse(&self) -> &[Beat] {
+        if self.bpm.is_some() { &self.beats } else { &[] }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Beat {
     /// Em segundos.
     pub time: f64,
     /// Primeiro tempo do compasso.
     pub downbeat: bool,
-    /// Acorde que soa desta batida até a próxima.
+    /// Acorde que soa a partir desta batida.
     pub chord: Option<Chord>,
+    /// Acorde que soa do meio desta batida até a próxima.
+    pub offbeat: Option<Chord>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -147,6 +156,7 @@ mod tests {
                 time: i as f64,
                 downbeat: i % meter == 0,
                 chord: None,
+                offbeat: None,
             })
             .collect()
     }

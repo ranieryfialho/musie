@@ -30,9 +30,79 @@ fn nearby(values: &[f32], frame: usize, reach: usize) -> f32 {
         .fold(f32::MIN, |max, value| max.max(*value))
 }
 
+/// Andamento preferido, em quadros por batida (110 por minuto), quando o modelo hesita.
+const USUAL: f64 = 60.0 * FPS as f64 / 110.0;
+/// Batidas seguidas no dobro ou na metade do andamento que indicam hesitação.
+const DOUBTFUL: usize = 4;
+/// Certeza mínima do modelo para aceitar que uma parte tenha outro andamento.
+const CONVINCING: f64 = 0.7;
+
+/// Batidas da música, em quadros, contadas do mesmo jeito do começo ao fim: o modelo às
+/// vezes marca colcheias em uma parte e semínimas em outra.
+pub fn beats(logits: &[f32], downbeats: &[f32]) -> Vec<f64> {
+    let beats = track(logits, None, SHORTEST..=LONGEST);
+    match steady_interval(logits, &beats) {
+        Some(interval) => {
+            let shortest = ((interval / 1.4) as usize).max(SHORTEST);
+            let longest = ((interval * 1.4) as usize + 1).min(LONGEST);
+            track(logits, Some(downbeats), shortest..=longest)
+        }
+        None => beats,
+    }
+}
+
+/// Intervalo a usar na música toda, se houver partes no dobro ou na metade do andamento, ou
+/// em outro andamento sem batidas claras, como o eco no fim da música.
+fn steady_interval(logits: &[f32], beats: &[f64]) -> Option<f64> {
+    let intervals: Vec<f64> = beats.windows(2).map(|pair| pair[1] - pair[0]).collect();
+    let local: Vec<f64> = (0..intervals.len())
+        .map(|i| median(&intervals[i.saturating_sub(2)..(i + 3).min(intervals.len())]))
+        .collect();
+    if local.is_empty() {
+        return None;
+    }
+    let typical = median(&local);
+    let distance = |interval: f64| (interval / USUAL).log2().abs();
+    let hesitation = [typical / 2.0, typical * 2.0]
+        .into_iter()
+        .find_map(|other| {
+            let near: Vec<f64> = local
+                .iter()
+                .copied()
+                .filter(|interval| (interval / other).log2().abs() < 0.2)
+                .collect();
+            (near.len() >= DOUBTFUL).then(|| {
+                let other = median(&near);
+                if distance(other) < distance(typical) {
+                    other
+                } else {
+                    typical
+                }
+            })
+        });
+    let certainty: Vec<f64> = local
+        .iter()
+        .zip(beats)
+        .filter(|(interval, _)| (*interval / typical).log2().abs() > 0.49)
+        .map(|(_, beat)| f64::from(probability(nearby(logits, beat.round() as usize, 2))))
+        .collect();
+    let vague = certainty.len() >= DOUBTFUL && median(&certainty) < CONVINCING;
+    hesitation.or_else(|| vague.then_some(typical))
+}
+
+fn median(values: &[f64]) -> f64 {
+    let mut sorted = values.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    sorted[sorted.len() / 2]
+}
+
 /// Sequência de batidas mais provável com andamento quase constante, em quadros.
 /// Diferente de escolher só os picos, não pula nem duplica batidas isoladas.
-pub fn beats(logits: &[f32]) -> Vec<f64> {
+fn track(
+    logits: &[f32],
+    downbeats: Option<&[f32]>,
+    allowed: std::ops::RangeInclusive<usize>,
+) -> Vec<f64> {
     let audible = |logit: &f32| probability(*logit) >= AUDIBLE;
     let (Some(first), Some(last)) = (
         logits.iter().position(audible),
@@ -62,8 +132,10 @@ pub fn beats(logits: &[f32]) -> Vec<f64> {
             0.0
         }
     };
-    let beat =
-        |frame: usize| WIDTH as f32 * probability(nearby(logits, frame, side)).max(FLOOR).ln();
+    let beat = |frame: usize| {
+        let strong = downbeats.map_or(0.0, |values| probability(values[first + frame]));
+        WIDTH as f32 * probability(nearby(logits, frame, side)).max(FLOOR).ln() + strong
+    };
     let mut change = [[0.0f32; TEMPOS]; TEMPOS];
     for (to, row) in change.iter_mut().enumerate() {
         for (from, cost) in row.iter_mut().enumerate() {
@@ -79,6 +151,9 @@ pub fn beats(logits: &[f32]) -> Vec<f64> {
         let observed = beat(frame);
         for tempo in 0..TEMPOS {
             let interval = tempo + SHORTEST;
+            if !allowed.contains(&interval) {
+                continue;
+            }
             if frame < interval {
                 scores[frame][tempo] = rest[frame.saturating_sub(side)] + observed;
                 continue;
@@ -239,6 +314,10 @@ mod tests {
         (0..count).map(|i| 10.0 + i as f64 * interval).collect()
     }
 
+    fn found(logits: &[f32]) -> Vec<f64> {
+        beats(logits, &vec![-9.0; logits.len()])
+    }
+
     fn assert_near(found: &[f64], expected: &[f64], tolerance: f64) {
         assert_eq!(found.len(), expected.len(), "{found:?}");
         for (a, b) in found.iter().zip(expected) {
@@ -249,7 +328,7 @@ mod tests {
     #[test]
     fn finds_beats_between_frames() {
         let expected = grid(40, 24.4);
-        assert_near(&beats(&logits(1000, &expected)), &expected, 0.05);
+        assert_near(&found(&logits(1000, &expected)), &expected, 0.05);
     }
 
     #[test]
@@ -259,7 +338,16 @@ mod tests {
         seen.remove(20);
         seen.remove(10);
         seen.push(expected[30] + 9.0);
-        assert_near(&beats(&logits(1000, &seen)), &expected, 0.6);
+        assert_near(&found(&logits(1000, &seen)), &expected, 0.6);
+    }
+
+    #[test]
+    fn beats_are_counted_the_same_way_in_the_whole_song() {
+        // Semínimas a 100 por minuto; na primeira metade, o modelo também marca colcheias.
+        let expected = grid(60, 30.0);
+        let mut seen = expected.clone();
+        seen.extend(expected[..30].iter().map(|beat| beat + 15.0));
+        assert_near(&found(&logits(1900, &seen)), &expected, 0.6);
     }
 
     #[test]
@@ -269,13 +357,13 @@ mod tests {
             let last = expected[i];
             expected.push(last + 30.0 - i as f64 * 0.2);
         }
-        assert_near(&beats(&logits(1300, &expected)), &expected, 0.1);
+        assert_near(&found(&logits(1300, &expected)), &expected, 0.1);
     }
 
     #[test]
     fn silence_has_no_beats() {
-        assert!(beats(&[-9.0; 2000]).is_empty());
-        assert!(beats(&[]).is_empty());
+        assert!(found(&[-9.0; 2000]).is_empty());
+        assert!(found(&[]).is_empty());
         assert!(downbeats(&[-9.0; 10], &[]).is_empty());
         assert_eq!(tempo(&[]), None);
     }

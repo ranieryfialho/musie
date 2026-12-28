@@ -3,7 +3,7 @@ import type { Beat } from "./api";
 import { time } from "./format";
 
 /** Largura de uma batida, em pixels. */
-const WIDTH = 56;
+const WIDTH = 64;
 
 /** Posição na música medida em batidas, com fração. */
 function beatAt(beats: Beat[], seconds: number): number {
@@ -23,7 +23,7 @@ function beatAt(beats: Beat[], seconds: number): number {
 
 interface Props {
   beats: Beat[];
-  /** Nome do acorde de cada batida, já no tom atual. */
+  /** Nomes dos acordes, já no tom atual: um na batida e um no meio dela, para cada batida. */
   names: string[];
   /** Recebe a função que acompanha a posição, chamada a cada quadro da tela. */
   follow: { current: ((seconds: number) => void) | null };
@@ -66,17 +66,19 @@ export function Chords({ beats, names, follow, position, onSeek }: Props) {
           <div className="bar" key={start}>
             {beats.slice(start, end).map((beat, offset) => {
               const index = start + offset;
-              const name = names[index];
-              const repeated = index > 0 && names[index - 1] === name;
+              const name = names[index * 2];
+              const offbeat = names[index * 2 + 1];
+              const repeated = index > 0 && names[index * 2 - 1] === name;
               return (
                 <button
                   key={index}
                   type="button"
                   tabIndex={-1}
-                  title={`${name || "Sem acorde"} em ${time(beat.time)}`}
+                  title={`${name || "Sem acorde"}${offbeat === name ? "" : `, depois ${offbeat || "nenhum"},`} em ${time(beat.time)}`}
                   onClick={() => onSeek(beat.time)}
                 >
                   {repeated ? <i /> : name || "–"}
+                  {offbeat !== name && <span>{offbeat || "–"}</span>}
                 </button>
               );
             })}

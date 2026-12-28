@@ -26,6 +26,8 @@ const BEAT_CHUNK: usize = 1500;
 const BEAT_BORDER: usize = 6;
 /// Quadros que o modelo de acordes recebe por vez.
 const CHORD_CHUNK: usize = 108;
+/// Ritmo da faixa de acordes quando a música não tem batidas claras.
+const UNKNOWN_BPM: f64 = 100.0;
 
 /// Analisa um áudio mono na taxa `RATE`.
 pub fn analyze(
@@ -38,39 +40,80 @@ pub fn analyze(
     ensure!(!audio.is_empty(), "áudio vazio");
     let load = loader(runtime, threads)?;
     let [beat, downbeat] = beat_scores(&mut load(beats_model)?, &features::mel(audio)?)?;
-    let positions = rhythm::beats(&beat);
-    let strong = rhythm::downbeats(&downbeat, &positions);
+    let positions = rhythm::beats(&beat, &downbeat);
     let times: Vec<f64> = positions
         .iter()
         .map(|frame| (frame / rhythm::FPS as f64).max(0.0))
         .collect();
-    let Some(bpm) = rhythm::tempo(&times) else {
-        return Ok(Analysis::default());
-    };
+    let bpm = rhythm::tempo(&times);
 
     let scores = chord_scores(&mut load(chords_model)?, &features::notes(audio)?)?;
-    let frame = |time: f64| (time * RATE as f64 / NOTE_HOP as f64).round() as usize;
-    let end = times.last().map(|last| last + 60.0 / bpm);
-    let spans: Vec<_> = times
+    let rate = RATE as f64 / NOTE_HOP as f64;
+    let times = cover(times, 60.0 / bpm.unwrap_or(UNKNOWN_BPM), &scores, rate);
+    let Some(last) = times.last() else {
+        return Ok(Analysis::default());
+    };
+    let strong = if bpm.is_some() {
+        let positions: Vec<_> = times.iter().map(|t| t * rhythm::FPS as f64).collect();
+        rhythm::downbeats(&downbeat, &positions)
+    } else {
+        vec![false; times.len()]
+    };
+    let end = last + 60.0 / bpm.unwrap_or(UNKNOWN_BPM);
+    let limits: Vec<f64> = times
         .iter()
-        .zip(times.iter().skip(1).chain(&end))
-        .map(|(start, end)| (frame(*start), frame(*end)))
+        .zip(times.iter().skip(1).chain([&end]))
+        .flat_map(|(start, next)| [*start, f64::midpoint(*start, *next)])
+        .chain([end])
+        .map(|time| time * rate)
         .collect();
-    let chords = harmony::chords(&scores, &spans);
+    let chords = harmony::chords(&scores, &limits);
     Ok(Analysis {
-        bpm: Some(bpm),
+        bpm,
         key: harmony::key(&chords),
         beats: times
             .into_iter()
             .zip(strong)
-            .zip(chords)
-            .map(|((time, downbeat), chord)| Beat {
+            .zip(chords.as_chunks::<2>().0)
+            .map(|((time, downbeat), &[chord, offbeat])| Beat {
                 time,
                 downbeat,
                 chord,
+                offbeat,
             })
             .collect(),
     })
+}
+
+/// Estende as batidas, no mesmo andamento, até onde há acordes no começo e no fim da
+/// música. Sem nenhuma batida, a música é dividida em partes iguais.
+fn cover(mut times: Vec<f64>, interval: f64, scores: &[f32], rate: f64) -> Vec<f64> {
+    let sounding = |frame: &[f32; LABELS]| harmony::sounds(frame);
+    let frames = scores.as_chunks::<LABELS>().0;
+    let (Some(first), Some(last)) = (
+        frames.iter().position(sounding),
+        frames.iter().rposition(sounding),
+    ) else {
+        return times;
+    };
+    let (first, last) = (first as f64 / rate, last as f64 / rate);
+    if times.is_empty() {
+        times.push(first);
+    }
+    let start = times[0];
+    let missing = ((start - first) / interval).ceil().max(0.0);
+    let before = (1..=missing as usize)
+        .rev()
+        .map(|step| start - interval * step as f64)
+        .filter(|time| *time >= 0.0);
+    let mut covered: Vec<f64> = before.collect();
+    covered.append(&mut times);
+    while let Some(next) = covered.last().map(|time| time + interval)
+        && next < last
+    {
+        covered.push(next);
+    }
+    covered
 }
 
 /// Prepara o ONNX Runtime e devolve como carregar cada modelo.

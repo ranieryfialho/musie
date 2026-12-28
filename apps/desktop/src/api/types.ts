@@ -75,7 +75,10 @@ export interface Beat {
   time: number;
   /** Primeiro tempo do compasso. */
   downbeat: boolean;
+  /** Acorde que soa a partir da batida. */
   chord: Chord | null;
+  /** Acorde que soa do meio da batida até a próxima. */
+  offbeat: Chord | null;
 }
 
 export interface Key {

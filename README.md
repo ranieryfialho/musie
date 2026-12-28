@@ -19,11 +19,11 @@ Separador de faixas para músicos, em Rust. Tudo roda no seu computador, sem ser
 - Letra reconhecida na faixa de voz, que acompanha a música e pode ser corrigida
 - Repetição de um trecho
 - Exporta uma faixa ou a mixagem em MP3 ou WAV
-- Tela que mostra o tamanho de cada modelo baixado e permite excluir e baixar de novo
+- Tela que mostra o tamanho de tudo o que foi baixado e permite excluir e baixar de novo
 
-| Biblioteca | Efeitos | Modelos |
+| Biblioteca | Efeitos | Downloads |
 |---|---|---|
-| ![Biblioteca](docs/biblioteca.png) | ![Efeitos por faixa](docs/efeitos.png) | ![Modelos baixados](docs/modelos.png) |
+| ![Biblioteca](docs/biblioteca.png) | ![Efeitos por faixa](docs/efeitos.png) | ![Downloads](docs/downloads.png) |
 
 As músicas das imagens são fictícias.
 
@@ -61,8 +61,8 @@ O pacote não inclui os modelos. Na primeira abertura, uma tela mostra o que fal
 modelos de alta qualidade são opcionais). Os pesos vêm do endereço dos próprios autores, e o aplicativo monta os arquivos ONNX e
 confere o resultado. Se a internet cair, os modelos que já terminaram ficam guardados.
 
-O botão "Modelos baixados", na barra lateral, mostra quanto cada modelo ocupa e permite excluir ou baixar um de cada vez.
-Se um modelo excluído fizer falta, o musie baixa de novo sozinho.
+O botão "Downloads", na barra lateral, mostra quanto ocupam os modelos e os programas usados nos links, e permite excluir
+ou baixar um de cada vez. O que for excluído volta a ser baixado quando fizer falta.
 
 Também dá para separar pelo terminal, na raiz do projeto:
 

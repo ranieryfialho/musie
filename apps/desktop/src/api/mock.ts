@@ -65,6 +65,7 @@ export function createMock(): Api {
     { name: "graphics", bytes: 18_122_790, disk: null, installed: installed && !location.search.includes("placa-nova"), optional: false, card: "NVIDIA GeForce RTX 3060" },
     { name: "scnet-xl", bytes: 214_000_000, disk: null, installed: false, optional: true, card: null },
     { name: "whisper-turbo", bytes: 1_087_361_337, disk: null, installed: false, optional: true, card: null },
+    { name: "links", bytes: 84_500_000, disk: null, installed, optional: true, card: null },
   ];
   models = models.map((model) => ({ ...model, disk: model.installed ? model.bytes : null }));
   let cancelled = false;

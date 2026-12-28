@@ -12,7 +12,7 @@ fn installs_resolves_and_downloads() {
     let root = std::env::temp_dir().join(format!("musie-links-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     let tools = Toolbox::new(kept.unwrap_or_else(|| root.join("tools")));
-    tools.install(|_| {}).unwrap();
+    tools.install(|_| Ok(())).unwrap();
     assert!(tools.ready());
 
     let link = Link::parse("https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC").unwrap();

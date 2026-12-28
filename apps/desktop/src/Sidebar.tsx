@@ -31,7 +31,7 @@ export function Sidebar({ page, canImport, onLibrary, onModels, onImport, onLink
       </button>
       <button
         type="button"
-        title="Modelos baixados"
+        title="Downloads"
         aria-current={page === "models" ? "page" : undefined}
         onClick={onModels}
       >

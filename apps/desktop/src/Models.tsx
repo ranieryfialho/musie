@@ -13,7 +13,7 @@ interface Props {
   onRemove(name: Name): void;
 }
 
-/** Mostra o espaço que cada modelo ocupa e permite excluir e baixar de novo. */
+/** Mostra o espaço que cada item baixado ocupa e permite excluir e baixar de novo. */
 export function Models({ models, download, onInstall, onCancel, onRemove }: Props) {
   const [removing, setRemoving] = useState<Name | null>(null);
   const installed = models.filter((model) => model.installed);
@@ -76,7 +76,7 @@ export function Models({ models, download, onInstall, onCancel, onRemove }: Prop
         <li key={model.name}>
           <span className="song-text">
             <strong>{MODEL_NAMES[model.name]}</strong>
-            <small>{[MODEL_HINTS[model.name], model.card ?? model.name].join(" · ")}</small>
+            <small>{[MODEL_HINTS[model.name], model.name === "links" ? "yt-dlp e Deno" : (model.card ?? model.name)].join(" · ")}</small>
             {download?.name === model.name && (
               <progress value={download.percent} max={100} aria-label={`Baixando: ${MODEL_NAMES[model.name]}`} />
             )}
@@ -90,12 +90,12 @@ export function Models({ models, download, onInstall, onCancel, onRemove }: Prop
 
   return (
     <main className="library models">
-      <h1>Modelos</h1>
-      <p>Você pode excluir um modelo para liberar espaço. Se ele fizer falta depois, o musie baixa de novo.</p>
+      <h1>Downloads</h1>
+      <p>Você pode excluir um item para liberar espaço. Se ele fizer falta depois, o musie baixa de novo.</p>
       <h2>
         Baixados <span className="muted">{megabytes(total)}</span>
       </h2>
-      {installed.length > 0 ? list(installed) : <p>Nenhum modelo baixado.</p>}
+      {installed.length > 0 ? list(installed) : <p>Nada baixado.</p>}
       {available.length > 0 && (
         <>
           <h2>Disponíveis para baixar</h2>

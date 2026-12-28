@@ -3,7 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::AtomicBool;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard};
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, bail, ensure};
@@ -14,8 +14,8 @@ use musie_net as web;
 
 const YT_DLP: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download";
 const DENO: &str = "https://github.com/denoland/deno/releases/latest/download";
-/// Tamanho aproximado do que é baixado, só para o progresso.
-const TOTAL_BYTES: f64 = 84_500_000.0;
+/// Tamanho aproximado do que é baixado: as duas páginas publicam sempre a última versão.
+pub const TOOLS_BYTES: u64 = 84_500_000;
 const UPDATE_EVERY: Duration = Duration::from_hours(24 * 3);
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -45,6 +45,8 @@ pub struct Toolbox {
     dir: PathBuf,
     /// Só uma instalação ou atualização mexe nos programas por vez.
     changing: Mutex<()>,
+    /// Ocupado enquanto os programas rodam, para não serem apagados.
+    using: RwLock<()>,
 }
 
 impl Toolbox {
@@ -52,11 +54,16 @@ impl Toolbox {
         Self {
             dir,
             changing: Mutex::new(()),
+            using: RwLock::new(()),
         }
     }
 
     fn changing(&self) -> MutexGuard<'_, ()> {
         self.changing.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn using(&self) -> RwLockReadGuard<'_, ()> {
+        self.using.read().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn yt_dlp(&self) -> PathBuf {
@@ -76,8 +83,42 @@ impl Toolbox {
         self.yt_dlp().is_file() && self.deno().is_file()
     }
 
-    /// Baixa o que faltar das páginas oficiais. `progress` vai de 0 a 1.
-    pub fn install(&self, mut progress: impl FnMut(f64)) -> Result<()> {
+    /// Se os programas existem para este sistema.
+    pub const fn available() -> bool {
+        ASSETS.is_some()
+    }
+
+    /// Espaço ocupado; `None` se não estiverem instalados.
+    pub fn disk_usage(&self) -> Option<u64> {
+        if !self.ready() {
+            return None;
+        }
+        let files = fs::read_dir(&self.dir).ok()?.flatten();
+        Some(
+            files
+                .filter_map(|file| file.metadata().ok())
+                .map(|file| file.len())
+                .sum(),
+        )
+    }
+
+    /// Apaga os programas e o que sobrou de um download interrompido. Falha se
+    /// estiverem em uso.
+    pub fn remove(&self) -> Result<()> {
+        let (Ok(_changing), Ok(_using)) = (self.changing.try_lock(), self.using.try_write()) else {
+            bail!("os links estão em uso agora. Espere a tarefa terminar e tente de novo");
+        };
+        match fs::remove_dir_all(&self.dir) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                Err(error).context("não foi possível excluir")
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Baixa o que faltar das páginas oficiais. `progress` vai de 0 a 1 e interrompe
+    /// se devolver erro.
+    pub fn install(&self, mut progress: impl FnMut(f64) -> Result<()>) -> Result<()> {
         let (yt_dlp, deno) =
             ASSETS.context("importar por link ainda não funciona neste sistema")?;
         let _changing = self.changing();
@@ -85,8 +126,7 @@ impl Toolbox {
         let mut done = 0u64;
         let mut advance = |count: u64| {
             done += count;
-            progress((done as f64 / TOTAL_BYTES).min(1.0));
-            Ok(())
+            progress((done as f64 / TOOLS_BYTES as f64).min(1.0))
         };
         if !self.yt_dlp().is_file() {
             let sums =
@@ -113,8 +153,7 @@ impl Toolbox {
             publish(&partial, &self.deno())?;
             fs::remove_file(&archive)?;
         }
-        progress(1.0);
-        Ok(())
+        progress(1.0)
     }
 
     fn command(&self) -> Command {
@@ -155,6 +194,7 @@ impl Toolbox {
 
     /// Resultado da busca do YouTube, em JSON.
     pub(crate) fn search(&self, query: &str, count: usize) -> Result<String> {
+        let _using = self.using();
         ensure!(
             self.ready(),
             "os componentes para links ainda não foram instalados"
@@ -181,6 +221,7 @@ impl Toolbox {
         cancelled: &AtomicBool,
         mut progress: impl FnMut(f64),
     ) -> Result<Downloaded> {
+        let _using = self.using();
         ensure!(
             self.ready(),
             "os componentes para links ainda não foram instalados"
@@ -273,6 +314,25 @@ fn explain(stderr: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn removes_the_programs_only_when_idle() {
+        let dir = std::env::temp_dir().join(format!("musie-tools-{}", std::process::id()));
+        let tools = Toolbox::new(dir.clone());
+        tools.remove().unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(tools.yt_dlp(), "123").unwrap();
+        assert_eq!(tools.disk_usage(), None);
+        fs::write(tools.deno(), "45").unwrap();
+        assert_eq!(tools.disk_usage(), Some(5));
+
+        let using = tools.using();
+        assert!(tools.remove().is_err());
+        assert!(tools.ready());
+        drop(using);
+        tools.remove().unwrap();
+        assert!(!dir.exists());
+    }
 
     #[test]
     fn progress_ignores_unknown_values() {

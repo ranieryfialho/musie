@@ -123,9 +123,9 @@ export interface Mix {
 /** Do mais rápido ao de maior qualidade. */
 export type Model = "htdemucs" | "scnet-xl";
 
-/** Modelo que o aplicativo baixa. */
+/** Item que o aplicativo baixa: um modelo ou, em `links`, os programas do YouTube. */
 export interface ModelInfo {
-  name: Model | Transcriber | "beats" | "chords" | "graphics";
+  name: Model | Transcriber | "beats" | "chords" | "graphics" | "links";
   /** Tamanho do download. */
   bytes: number;
   /** Espaço ocupado, se estiver instalado. */

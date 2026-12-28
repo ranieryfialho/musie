@@ -12,9 +12,10 @@ export const MODEL_NAMES: Record<ModelInfo["name"], string> = {
   beats: "Batidas e compassos",
   chords: "Acordes e tom",
   graphics: "Uso da placa de vídeo",
-  "whisper-small": "Letra",
+  "whisper-small": "Reconhecimento de letra",
   "scnet-xl": "Separação em alta qualidade",
-  "whisper-turbo": "Letra em alta qualidade",
+  "whisper-turbo": "Reconhecimento de letra em alta qualidade",
+  links: "Links do YouTube e do Spotify",
 };
 export const MODEL_HINTS: Record<ModelInfo["name"], string> = {
   htdemucs: "Separa voz, bateria, baixo e outros.",
@@ -23,7 +24,8 @@ export const MODEL_HINTS: Record<ModelInfo["name"], string> = {
   graphics: "Acelera a separação.",
   "whisper-small": "Reconhece o que é cantado.",
   "scnet-xl": "Voz e bateria mais limpas, mas bem mais lenta.",
-  "whisper-turbo": "Erra menos palavras, mas bem mais lenta.",
+  "whisper-turbo": "Erra menos palavras, mas bem mais lento.",
+  links: "Baixa o áudio do YouTube.",
 };
 
 export function time(seconds: number): string {

@@ -80,7 +80,7 @@ export function App() {
     setModels([]);
     report(error);
   }), [report]);
-  useEffect(() => void checkModels(), [checkModels, managing]);
+  useEffect(() => void checkModels(), [checkModels, managing, link]);
   useEffect(
     () => api.onModelsProgress((percent) => setDownload((current) => current && { ...current, percent })),
     [],

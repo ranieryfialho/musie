@@ -11,7 +11,7 @@ use jobs::{Input, Job, Jobs};
 use musie_app::{ExportOptions, Library, Tools};
 use musie_domain::{Analysis, Language, Lyrics, Mix, Model, Transcriber};
 use musie_engine::{Player, PlayerState};
-use musie_import::{Link, Resolution, Toolbox, resolve};
+use musie_import::{Link, Resolution, TOOLS_BYTES, Toolbox, resolve};
 use musie_model::Package;
 use musie_store::Song;
 use serde::Serialize;
@@ -231,8 +231,12 @@ fn link_tools_ready(app: State<'_, App>) -> bool {
 
 #[tauri::command(async)]
 fn install_link_tools(handle: AppHandle, app: State<'_, App>) -> Answer<()> {
+    let mut progress = percent(&handle, "link-tools-progress");
     app.links
-        .install(percent(&handle, "link-tools-progress"))
+        .install(|done| {
+            progress(done);
+            Ok(())
+        })
         .map_err(text)
 }
 
@@ -279,6 +283,9 @@ fn cancel_job(app: State<'_, App>, id: u64) {
     app.jobs.cancel(id);
 }
 
+/// Nome, na tela de downloads, dos programas usados nos links.
+const LINKS: &str = "links";
+
 #[derive(Serialize)]
 struct ModelInfo {
     name: &'static str,
@@ -307,7 +314,15 @@ fn models(app: State<'_, App>) -> Vec<ModelInfo> {
     let essential = app.library.essential();
     let essential = essential.into_iter().map(|package| info(package, false));
     let optional = Package::OPTIONAL.map(|package| info(package, true));
-    essential.chain(optional).collect()
+    let links = Toolbox::available().then(|| ModelInfo {
+        name: LINKS,
+        bytes: TOOLS_BYTES,
+        disk: app.links.disk_usage(),
+        installed: app.links.ready(),
+        optional: true,
+        card: None,
+    });
+    essential.chain(optional).chain(links).collect()
 }
 
 /// Instala os modelos necessários que faltarem e os opcionais escolhidos.
@@ -328,21 +343,25 @@ fn package(name: &str) -> Answer<Package> {
     Package::from_name(name).ok_or_else(|| "modelo desconhecido".into())
 }
 
-/// Baixa um modelo. Devolve `false` se for cancelado.
+/// Baixa um item da tela de downloads. Devolve `false` se for cancelado.
 #[tauri::command(async)]
 fn install_model(handle: AppHandle, app: State<'_, App>, name: String) -> Answer<bool> {
-    let package = package(&name)?;
     let cancelled = &app.download_cancelled;
     cancelled.store(false, Ordering::Relaxed);
     let mut progress = percent(&handle, "models-progress");
-    let result = app.library.install(&[package], |done| {
+    let report = |done| {
         ensure!(!cancelled.load(Ordering::Relaxed), "cancelado");
         progress(done);
         Ok(())
-    });
+    };
+    let result = if name == LINKS {
+        app.links.install(report)
+    } else {
+        app.library.install(&[package(&name)?], report)
+    };
     if result.is_err() && cancelled.load(Ordering::Relaxed) {
         // Só restam os arquivos parciais. Se não der para apagar, o próximo download os aproveita.
-        let _ = app.library.remove_model(package);
+        let _ = remove_model(app, name);
         return Ok(false);
     }
     result.map(|()| true).map_err(text)
@@ -355,6 +374,9 @@ fn cancel_model(app: State<'_, App>) {
 
 #[tauri::command(async)]
 fn remove_model(app: State<'_, App>, name: String) -> Answer<()> {
+    if name == LINKS {
+        return app.links.remove().map_err(text);
+    }
     app.library.remove_model(package(&name)?).map_err(text)
 }
 

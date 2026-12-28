@@ -22,7 +22,7 @@ export function Setup({ models, onChange, onSkip }: Props) {
   useEffect(() => api.onModelsProgress(setPercent), []);
 
   const essential = models.filter((model) => !model.optional);
-  const extra = models.filter((model) => model.optional && !model.installed);
+  const extra = models.filter((model) => model.optional && !model.installed && model.name !== "links");
   const pending = models.filter((model) => !model.installed && (!model.optional || optional.includes(model.name)));
 
   const install = async () => {

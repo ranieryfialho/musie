@@ -66,6 +66,13 @@ jobs:
       - name: Testes
         run: cargo test --workspace --no-fail-fast
 
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.local/share/musie/models
+            ~/AppData/Local/app.musie.desktop/models
+          key: modelos-${{ runner.os }}-${{ hashFiles('crates/musie-model/src/*', 'crates/musie-model/*.zip') }}
+
       - name: Teste completo, com os modelos de verdade
         run: |
           python3 tools/test-song.py "$RUNNER_TEMP/musica.wav"
@@ -75,6 +82,7 @@ jobs:
 
       # As máquinas do GitHub não têm placa: o Direct3D e o Vulkan simulam uma.
       - name: Componente da placa de vídeo
+        if: success() || failure()
         timeout-minutes: 20
         run: |
           if [[ $RUNNER_OS == Windows ]]; then
@@ -86,7 +94,9 @@ jobs:
           export MUSIE_TEST_GRAPHICS="$data/models/webgpu-0.6.0/$card"
           cargo test --release -p musie-infer -- --ignored --nocapture
 
+      # Segue mesmo se um teste falhar, para mostrar todos os problemas de uma vez.
       - name: Instaladores
+        if: success() || failure()
         working-directory: apps/desktop
         env:
           NO_STRIP: 1
@@ -96,7 +106,7 @@ jobs:
           npx tauri build --config ${{ matrix.config }}
 
       - name: Instalar e abrir no Windows
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && (success() || failure())
         shell: pwsh
         run: tools/check-windows.ps1
 
@@ -108,3 +118,45 @@ jobs:
             ${{ matrix.packages }}
             tela.png
           if-no-files-found: warn
+
+  # Só roda ao criar uma versão, e só se os dois sistemas passarem em tudo.
+  publicar:
+    name: Publicar em Releases
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: pacotes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: pacotes
+
+      - name: Publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)
+          if [[ $GITHUB_REF_NAME != "v$version" ]]; then
+            echo "::error::A versão do aplicativo é $version, mas a tag é $GITHUB_REF_NAME"
+            exit 1
+          fi
+          mapfile -t files < <(find pacotes -type f \( -name '*.exe' -o -name '*.AppImage' -o -name '*.deb' \))
+          if [[ ${#files[@]} -ne 3 ]]; then
+            echo "::error::Eram esperados 3 pacotes: ${files[*]}"
+            exit 1
+          fi
+          cat > notas.md <<'NOTAS'
+          | Sistema | Arquivo |
+          |---|---|
+          | Windows 10 ou 11 | `.exe` |
+          | Linux, qualquer distribuição | `.AppImage` |
+          | Ubuntu, Debian e derivados | `.deb` |
+
+          Na primeira abertura, o musie baixa os modelos (cerca de 360 MB). O `.exe` ainda não tem assinatura
+          digital: se o Windows mostrar um aviso, escolha "Mais informações" e "Executar assim mesmo".
+          NOTAS
+          gh release create "$GITHUB_REF_NAME" "${files[@]}" --verify-tag --title "musie $version" \
+            --notes-file notas.md --generate-notes

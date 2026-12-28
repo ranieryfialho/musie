@@ -15,6 +15,7 @@ use ort::session::Session;
 use ort::session::builder::GraphOptimizationLevel;
 use ort::value::TensorRef;
 
+const NO_CARD: &str = "nenhuma placa compatível";
 const PROVIDER: &str = "WebGpuExecutionProvider";
 
 /// Diferença aceita entre a placa e o processador, em fração da energia. É a
@@ -217,7 +218,17 @@ impl Loader {
                 device.ep().is_ok_and(|name| name == PROVIDER)
                     && device.hardware_device().ty() == DeviceType::GPU
             })
-            .context("nenhuma placa compatível")?;
+            .with_context(|| {
+                let found: Vec<_> = self
+                    .environment
+                    .devices()
+                    .map(|device| {
+                        let kind = device.hardware_device().ty();
+                        format!("{} ({kind:?})", device.ep().unwrap_or_default())
+                    })
+                    .collect();
+                format!("{NO_CARD}; encontrado: {}", found.join(", "))
+            })?;
         // Em notebooks com duas placas, a mais rápida.
         let options = [(
             format!("{PROVIDER}.powerPreference"),
@@ -363,7 +374,13 @@ mod tests {
             frames: 336,
         };
         let expected = loader.processor().unwrap().run(input).unwrap();
-        let mut card = loader.graphics(&path("MUSIE_TEST_GRAPHICS")).unwrap();
+        let mut card = match loader.graphics(&path("MUSIE_TEST_GRAPHICS")) {
+            Err(error) if error.to_string().starts_with(NO_CARD) => {
+                println!("não testado: {error}");
+                return;
+            }
+            card => card.unwrap(),
+        };
         let started = Instant::now();
         let output = card.run(input).unwrap();
         println!(

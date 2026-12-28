@@ -231,10 +231,14 @@ fn import(
     report: Report,
 ) -> Result<Imported> {
     let mut start = 0.0;
-    let package = Package::Separation(job.model);
-    if !library.installed(package) {
+    let packages = [
+        Package::Separation(job.model),
+        Package::Beats,
+        Package::Chords,
+    ];
+    if !packages.iter().all(|package| library.installed(*package)) {
         let mut progress = steps("Baixando o modelo, só na primeira vez", start, report);
-        library.install(&[package], |done| {
+        library.install(&packages, |done| {
             ensure!(!job.cancelled.load(Ordering::Relaxed), "cancelado");
             progress(done);
             Ok(())

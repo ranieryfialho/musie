@@ -1,23 +1,24 @@
-import { FilePlus2, Library, Link } from "lucide-react";
+import { FilePlus2, HardDrive, Library, Link } from "lucide-react";
 
 interface Props {
-  inLibrary: boolean;
+  page: "library" | "models" | null;
   canImport: boolean;
   onLibrary(): void;
+  onModels(): void;
   onImport(): void;
   onLink(): void;
 }
 
-export function Sidebar({ inLibrary, canImport, onLibrary, onImport, onLink }: Props) {
+export function Sidebar({ page, canImport, onLibrary, onModels, onImport, onLink }: Props) {
   return (
     <nav className="sidebar" aria-label="Principal">
-      <svg className="mark" viewBox="0 0 26 20" aria-hidden>
-        <path d="M2 8v4M7.5 3v14M13 6v8M18.5 1v18M24 8v4" />
+      <svg className="mark" viewBox="9 9 46 46" aria-hidden>
+        <path d="M13 13V51M22.5 20V38M32 28V46M41.5 20V38M51 13V51" />
       </svg>
       <button
         type="button"
         title="Biblioteca"
-        aria-current={inLibrary ? "page" : undefined}
+        aria-current={page === "library" ? "page" : undefined}
         onClick={onLibrary}
       >
         <Library size={19} strokeWidth={1.6} />
@@ -27,6 +28,14 @@ export function Sidebar({ inLibrary, canImport, onLibrary, onImport, onLink }: P
       </button>
       <button type="button" title="Adicionar por link" disabled={!canImport} onClick={onLink}>
         <Link size={19} strokeWidth={1.6} />
+      </button>
+      <button
+        type="button"
+        title="Modelos baixados"
+        aria-current={page === "models" ? "page" : undefined}
+        onClick={onModels}
+      >
+        <HardDrive size={19} strokeWidth={1.6} />
       </button>
     </nav>
   );

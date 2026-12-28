@@ -3,6 +3,7 @@ import { api, type Job, type Model, type ModelInfo, type Song } from "./api";
 import { message } from "./format";
 import { Library } from "./Library";
 import { LinkDialog } from "./LinkDialog";
+import { Models } from "./Models";
 import { Player } from "./Player";
 import { Setup } from "./Setup";
 import { Sidebar } from "./Sidebar";
@@ -12,6 +13,12 @@ export function App() {
   const [jobs, setJobs] = useState<Job[]>([]);
   const [current, setCurrent] = useState<string | null>(null);
   const [models, setModels] = useState<ModelInfo[] | null>(null);
+  const [managing, setManaging] = useState(false);
+  const [download, setDownload] = useState<{ name: ModelInfo["name"]; percent: number } | null>(null);
+  // O que o usuário excluiu de propósito não traz de volta a tela de preparação.
+  const [removed, setRemoved] = useState<string[]>(() =>
+    (localStorage.getItem("modelos-excluidos") ?? "").split(",").filter(Boolean),
+  );
   const [skipped, setSkipped] = useState(false);
   const [dropping, setDropping] = useState(false);
   const [model, setModel] = useState<Model>(() =>
@@ -21,7 +28,8 @@ export function App() {
   const [link, setLink] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const missing = models?.filter((model) => !model.optional && !model.installed) ?? [];
+  const missing =
+    models?.filter(({ name, optional, installed }) => !optional && !installed && !removed.includes(name)) ?? [];
   // Sem o componente da placa de vídeo, tudo funciona pelo processador.
   const ready = missing.every((model) => model.name === "graphics");
 
@@ -35,6 +43,7 @@ export function App() {
   const chosen = useRef(model);
   chosen.current = model;
   useEffect(() => localStorage.setItem("modelo", model), [model]);
+  useEffect(() => localStorage.setItem("modelos-excluidos", removed.join(",")), [removed]);
 
   useEffect(() => {
     refresh();
@@ -71,7 +80,32 @@ export function App() {
     setModels([]);
     report(error);
   }), [report]);
-  useEffect(() => void checkModels(), [checkModels]);
+  useEffect(() => void checkModels(), [checkModels, managing]);
+  useEffect(
+    () => api.onModelsProgress((percent) => setDownload((current) => current && { ...current, percent })),
+    [],
+  );
+
+  const installModel = async (name: ModelInfo["name"]) => {
+    setDownload({ name, percent: 0 });
+    try {
+      if (await api.installModel(name)) setRemoved((names) => names.filter((other) => other !== name));
+    } catch (error) {
+      report(error);
+    }
+    await checkModels();
+    setDownload(null);
+  };
+
+  const removeModel = async (name: ModelInfo["name"]) => {
+    try {
+      await api.removeModel(name);
+      setRemoved((names) => [...names.filter((other) => other !== name), name]);
+    } catch (error) {
+      report(error);
+    }
+    await checkModels();
+  };
 
   const improve = async (song: Song) => {
     try {
@@ -100,9 +134,16 @@ export function App() {
   return (
     <div className="app">
       <Sidebar
-        inLibrary={!current}
+        page={current ? null : managing ? "models" : "library"}
         canImport={ready}
-        onLibrary={() => current && close()}
+        onLibrary={() => {
+          setManaging(false);
+          if (current) close();
+        }}
+        onModels={() => {
+          setManaging(true);
+          if (current) close();
+        }}
         onImport={importFiles}
         onLink={() => setLink("")}
       />
@@ -110,6 +151,14 @@ export function App() {
         <Player key={`${current}-${version}`} id={current} onBack={close} onError={report} />
       ) : !models ? (
         <main />
+      ) : managing ? (
+        <Models
+          models={models}
+          download={download}
+          onInstall={installModel}
+          onCancel={() => void api.cancelModel().catch(report)}
+          onRemove={removeModel}
+        />
       ) : missing.length > 0 && !skipped ? (
         <Setup models={models} onChange={checkModels} onSkip={ready || songs?.length ? () => setSkipped(true) : undefined} />
       ) : (

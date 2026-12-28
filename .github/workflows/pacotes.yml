@@ -9,6 +9,11 @@ on:
     paths: [".github/workflows/pacotes.yml", "tools/*.sh", "tools/*.ps1", "apps/desktop/prepare-bundle.sh"]
   workflow_dispatch:
 
+# Um envio novo substitui a execução anterior da mesma branch.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -59,7 +64,7 @@ jobs:
         run: npm ci && npm run build
 
       - name: Testes
-        run: cargo test --workspace
+        run: cargo test --workspace --no-fail-fast
 
       - name: Teste completo, com os modelos de verdade
         run: |

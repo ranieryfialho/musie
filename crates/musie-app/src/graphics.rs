@@ -30,7 +30,7 @@ pub fn detect() -> Option<String> {
     None
 }
 
-#[cfg(any(test, target_os = "linux"))]
+#[cfg(target_os = "linux")]
 fn detect_in(root: &std::path::Path) -> Option<String> {
     use std::fs;
     let entries = |path: &str| {
@@ -54,7 +54,7 @@ fn detect_in(root: &std::path::Path) -> Option<String> {
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
     use std::fs;

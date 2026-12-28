@@ -22,9 +22,12 @@ Separador de faixas para músicos, em Rust. Tudo roda no seu computador, sem ser
 
 ## Instalar
 
-O instalador do Windows (`.exe`) e os pacotes do Linux (`.AppImage` e `.deb`) são compilados e testados pelo GitHub:
-abra a execução mais recente de "Pacotes" na página Actions e baixe o arquivo em "Artifacts". O `.exe` ainda não tem
+Baixe o arquivo do seu sistema em [Releases](https://github.com/ranieryfialho/musie/releases): `.exe` no Windows,
+`.AppImage` ou `.deb` no Linux. O `.exe` ainda não tem
 assinatura digital, então o Windows mostra um aviso na primeira vez: escolha "Mais informações" e "Executar assim mesmo".
+
+Para publicar uma versão, atualize `version` em `apps/desktop/src-tauri/tauri.conf.json` e envie a tag:
+`git tag v0.1.0 && git push origin v0.1.0`. O GitHub compila, testa e publica os três arquivos.
 
 ## Preparar para desenvolver
 

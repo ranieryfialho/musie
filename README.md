@@ -34,7 +34,7 @@ Baixe o arquivo do seu sistema em [Releases](https://github.com/ranieryfialho/mu
 assinatura digital, então o Windows mostra um aviso na primeira vez: escolha "Mais informações" e "Executar assim mesmo".
 
 Para publicar uma versão, atualize `version` em `apps/desktop/src-tauri/tauri.conf.json` e envie a tag:
-`git tag v0.2.1 && git push origin v0.2.1`. O GitHub compila, testa e publica os três arquivos.
+`git tag v0.2.2 && git push origin v0.2.2`. O GitHub compila, testa e publica os três arquivos.
 
 ## Preparar para desenvolver
 

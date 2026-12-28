@@ -128,10 +128,9 @@ fn show(event: &WorkerEvent, interactive: bool) {
         WorkerEvent::Separating {
             completed,
             total,
-            graphics,
+            place,
         } => {
-            let place = if *graphics { " na placa de vídeo" } else { "" };
-            format!("Separando{place}... {}%", completed * 100 / total)
+            format!("{}... {}%", place.label(), completed * 100 / total)
         }
         WorkerEvent::Writing => "Gravando as faixas...".to_owned(),
         _ => return,

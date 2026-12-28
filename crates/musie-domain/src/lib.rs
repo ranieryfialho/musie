@@ -115,6 +115,49 @@ pub struct SeparationRequest {
     pub format: StemFormat,
 }
 
+/// Onde a separação está sendo feita.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Place {
+    Processor,
+    /// Comparando a placa de vídeo com o processador.
+    Testing,
+    Graphics,
+    /// No processador, porque a placa não serviu.
+    Refused(Refusal),
+}
+
+/// Por que a placa de vídeo não foi usada.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Refusal {
+    Memory,
+    Slower,
+    Wrong,
+    Failed,
+}
+
+impl Place {
+    /// Etapa mostrada ao usuário.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Processor => "Separando as faixas",
+            Self::Testing => "Testando a placa de vídeo",
+            Self::Graphics => "Separando na placa de vídeo",
+            Self::Refused(Refusal::Memory) => {
+                "Separando no processador: faltou memória na placa de vídeo"
+            }
+            Self::Refused(Refusal::Slower) => {
+                "Separando no processador, que foi mais rápido que a placa de vídeo"
+            }
+            Self::Refused(Refusal::Wrong) => {
+                "Separando no processador: a placa de vídeo errou o teste"
+            }
+            Self::Refused(Refusal::Failed) => "Separando no processador: a placa de vídeo falhou",
+        }
+    }
+}
+
 /// Eventos emitidos pelo worker, um JSON por linha no stdout.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -124,8 +167,7 @@ pub enum WorkerEvent {
     Separating {
         completed: usize,
         total: usize,
-        /// Se a placa de vídeo está fazendo o trabalho.
-        graphics: bool,
+        place: Place,
     },
     Writing,
     Finished {

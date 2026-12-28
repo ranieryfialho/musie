@@ -36,7 +36,7 @@ Baixe o arquivo do seu sistema em [Releases](https://github.com/ranieryfialho/mu
 assinatura digital, então o Windows mostra um aviso na primeira vez: escolha "Mais informações" e "Executar assim mesmo".
 
 Para publicar uma versão, atualize `version` em `apps/desktop/src-tauri/tauri.conf.json` e envie a tag:
-`git tag v0.2.0 && git push origin v0.2.0`. O GitHub compila, testa e publica os três arquivos.
+`git tag v0.2.1 && git push origin v0.2.1`. O GitHub compila, testa e publica os três arquivos.
 
 ## Preparar para desenvolver
 
@@ -89,8 +89,13 @@ Se houver uma placa NVIDIA, AMD ou Intel, a primeira abertura também baixa o
 Ele usa o Direct3D 12 ou o Vulkan, com os mesmos modelos, sem instalar CUDA.
 
 Em cada música, o musie faz o primeiro trecho nos dois e compara o resultado; no segundo, mede o tempo. A placa só fica
-com o trabalho se acertar e for mais rápida. Se ela falhar no meio, o processador continua de onde parou. Batidas,
+com o trabalho se acertar e for mais rápida. Se ela falhar no meio, o processador continua de onde parou. A tela
+mostra onde a separação está sendo feita e, se a placa não servir, o motivo. Batidas,
 acordes e letra usam sempre o processador.
+
+Em uma RTX 5060 Ti de 8 GB com um processador de 16 threads, cada trecho leva 0,3 s em vez de 2,3 s na qualidade rápida
+e 11 s em vez de 20 s na alta. Na alta o ganho é menor porque uma parte do modelo continua no processador: na placa ela
+é mais lenta e esgota a memória. A placa precisa de uns 4 GB livres na rápida e 5 GB na alta.
 
 ## Batidas e acordes
 

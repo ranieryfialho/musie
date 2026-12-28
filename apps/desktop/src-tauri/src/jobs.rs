@@ -298,7 +298,11 @@ fn separation(start: f64, report: Report) -> impl FnMut(&WorkerEvent) {
         let (stage, progress) = match event {
             WorkerEvent::Decoding => ("Lendo a música", 0.0),
             WorkerEvent::LoadingModel => ("Carregando o modelo", 0.02),
-            WorkerEvent::Separating { completed, total } => {
+            WorkerEvent::Separating {
+                completed,
+                total,
+                graphics,
+            } => {
                 if *completed == 0 {
                     began = Instant::now();
                 } else {
@@ -307,7 +311,12 @@ fn separation(start: f64, report: Report) -> impl FnMut(&WorkerEvent) {
                     remaining = Some(seconds as u64);
                 }
                 let share = *completed as f64 / (*total).max(1) as f64;
-                ("Separando as faixas", 0.05 + 0.9 * share)
+                let stage = if *graphics {
+                    "Separando na placa de vídeo"
+                } else {
+                    "Separando as faixas"
+                };
+                (stage, 0.05 + 0.9 * share)
             }
             WorkerEvent::Writing => ("Salvando", 0.96),
             _ => return,

@@ -1,4 +1,5 @@
 mod analysis;
+mod effects;
 mod lyrics;
 mod mix;
 
@@ -7,6 +8,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 pub use analysis::{Analysis, Beat, Chord, Click, ClickRate, Key, Quality, clicks};
+pub use effects::{Amount, ECHO_RANGE, EQUALIZER_RANGE, Echo, Effects, Equalizer};
 pub use lyrics::{Language, Line, Lyrics, Transcriber};
 pub use mix::{LoopRegion, MAX_GAIN, Metronome, Mix, SEMITONE_RANGE, SPEED_RANGE, Track};
 
@@ -108,6 +110,8 @@ pub struct SeparationRequest {
     pub model_path: PathBuf,
     pub runtime: PathBuf,
     pub threads: usize,
+    /// Componente da placa de vídeo. Ausente para usar só o processador.
+    pub graphics: Option<PathBuf>,
     pub format: StemFormat,
 }
 
@@ -117,13 +121,30 @@ pub struct SeparationRequest {
 pub enum WorkerEvent {
     Decoding,
     LoadingModel,
-    Separating { completed: usize, total: usize },
+    Separating {
+        completed: usize,
+        total: usize,
+        /// Se a placa de vídeo está fazendo o trabalho.
+        graphics: bool,
+    },
     Writing,
-    Finished { stems: Vec<StemFile>, frames: u64 },
-    Analyzed { analysis: Analysis },
-    Transcribing { completed: usize, total: usize },
-    Transcribed { lyrics: Lyrics },
-    Failed { message: String },
+    Finished {
+        stems: Vec<StemFile>,
+        frames: u64,
+    },
+    Analyzed {
+        analysis: Analysis,
+    },
+    Transcribing {
+        completed: usize,
+        total: usize,
+    },
+    Transcribed {
+        lyrics: Lyrics,
+    },
+    Failed {
+        message: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

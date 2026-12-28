@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{ClickRate, Stem};
+use crate::{ClickRate, Effects, Stem};
 
 pub const MAX_GAIN: f32 = 2.0;
 pub const SPEED_RANGE: (f64, f64) = (0.5, 1.5);
@@ -15,16 +15,20 @@ pub struct Track {
     pub pan: f32,
     pub muted: bool,
     pub solo: bool,
+    /// Ausente nos ajustes salvos antes dos efeitos.
+    #[serde(default)]
+    pub effects: Effects,
 }
 
 impl Track {
-    pub const fn new(stem: Stem) -> Self {
+    pub fn new(stem: Stem) -> Self {
         Self {
             stem,
             gain: 1.0,
             pan: 0.0,
             muted: false,
             solo: false,
+            effects: Effects::default(),
         }
     }
 }
@@ -91,6 +95,7 @@ impl Mix {
         for track in &mut self.tracks {
             track.gain = finite(track.gain, 1.0).clamp(0.0, MAX_GAIN);
             track.pan = finite(track.pan, 0.0).clamp(-1.0, 1.0);
+            track.effects = track.effects.sanitized();
         }
         self.metronome.gain = finite(self.metronome.gain, 1.0).clamp(0.0, MAX_GAIN);
         self.metronome.pan = finite(self.metronome.pan, 0.0).clamp(-1.0, 1.0);
@@ -101,6 +106,11 @@ impl Mix {
         }
         self.speed = self.speed.clamp(SPEED_RANGE.0, SPEED_RANGE.1);
         self
+    }
+
+    pub fn effects(&self, stem: Stem) -> Effects {
+        let track = self.tracks.iter().find(|track| track.stem == stem);
+        track.map(|track| track.effects).unwrap_or_default()
     }
 
     /// Ganho dos dois canais. Solo silencia as demais; mudo sempre vence.
@@ -162,9 +172,12 @@ mod tests {
     }
 
     #[test]
-    fn mixes_saved_before_the_metronome_still_open() {
+    fn mixes_saved_before_the_metronome_and_effects_still_open() {
         let mut saved = serde_json::to_value(Mix::default()).unwrap();
         saved.as_object_mut().unwrap().remove("metronome");
+        for track in saved["tracks"].as_array_mut().unwrap() {
+            track.as_object_mut().unwrap().remove("effects");
+        }
         let mix: Mix = serde_json::from_value(saved).unwrap();
         assert_eq!(mix, Mix::default());
     }

@@ -1,15 +1,14 @@
 //! Execução local dos modelos de separação.
 
+mod runner;
 mod spectrum;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
 use musie_domain::{Model, Stem};
-use ort::session::Session;
-use ort::session::builder::GraphOptimizationLevel;
-use ort::value::TensorRef;
 
+use runner::{Input, Loaded, Loader, Runner};
 use spectrum::Spectrum;
 
 /// Ordem das faixas na saída dos dois modelos.
@@ -25,41 +24,52 @@ const fn segment_size(model: Model) -> usize {
     }
 }
 
+/// Músicas mais curtas que isto não pagam o tempo de preparar a placa de vídeo.
+const MIN_SEGMENTS_FOR_GRAPHICS: usize = 4;
+
 pub struct Separator {
-    model: Model,
-    session: Session,
+    loader: Loader,
+    graphics: Option<PathBuf>,
     spectrum: Spectrum,
 }
 
+/// Andamento de uma separação.
+#[derive(Clone, Copy, Debug)]
+pub struct Progress {
+    pub completed: usize,
+    pub total: usize,
+    pub on_graphics: bool,
+}
+
 impl Separator {
-    pub fn load(runtime: &Path, model: Model, path: &Path, threads: usize) -> Result<Self> {
+    /// `graphics` é o componente da placa de vídeo, se houver.
+    pub fn new(
+        runtime: &Path,
+        model: Model,
+        path: &Path,
+        threads: usize,
+        graphics: Option<&Path>,
+    ) -> Result<Self> {
         let environment = ort::init_from(runtime)
             .with_context(|| format!("não foi possível carregar {}", runtime.display()))?
             .build()?;
-        let session = Session::builder(&environment)?
-            .with_optimization_level(GraphOptimizationLevel::All)
-            .map_err(ort::Error::<()>::from)?
-            .with_intra_threads(threads)
-            .map_err(ort::Error::<()>::from)?
-            // Sem reaproveitar blocos, o pico de memória cai pela metade e o tempo sobe uns 8%.
-            .with_memory_pattern(false)
-            .map_err(ort::Error::<()>::from)?
-            .with_execution_providers([ort::ep::CPU::default().with_arena_allocator(false).build()])
-            .map_err(ort::Error::<()>::from)?
-            .commit_from_file(path)
-            .with_context(|| format!("não foi possível carregar o modelo {}", path.display()))?;
         Ok(Self {
-            model,
-            session,
+            loader: Loader {
+                environment,
+                model,
+                path: path.to_owned(),
+                threads,
+            },
+            graphics: graphics.map(Path::to_owned),
             spectrum: Spectrum::new(model, segment_size(model)),
         })
     }
 
-    /// Separa um áudio estéreo de 44,1 kHz. `progress` recebe (concluídos, total).
+    /// Separa um áudio estéreo de 44,1 kHz. `progress` recebe o andamento.
     pub fn separate(
         &mut self,
         mix: &Channels,
-        mut progress: impl FnMut(usize, usize),
+        mut progress: impl FnMut(Progress),
     ) -> Result<Vec<(Stem, Channels)>> {
         let length = mix[0].len();
         ensure!(
@@ -67,9 +77,9 @@ impl Separator {
             "áudio vazio ou canais com tamanhos diferentes"
         );
 
-        let segment_size = segment_size(self.model);
+        let segment_size = segment_size(self.loader.model);
         let stride = segment_size / 4 * 3;
-        let (mean, deviation) = match self.model {
+        let (mean, deviation) = match self.loader.model {
             Model::Htdemucs => loudness(mix),
             Model::ScnetXl => (0.0, 1.0),
         };
@@ -86,13 +96,30 @@ impl Separator {
         let mut weights = vec![0.0f32; length];
 
         let total = length.div_ceil(stride);
-        progress(0, total);
+        let mut report = |completed, on_graphics| {
+            progress(Progress {
+                completed,
+                total,
+                on_graphics,
+            });
+        };
+        let loader = &self.loader;
+        let mut runner = Runner::new(|| loader.processor())?;
+        report(0, false);
+        if let Some(library) = &self.graphics
+            && total >= MIN_SEGMENTS_FOR_GRAPHICS
+        {
+            match loader.graphics(library) {
+                Ok(device) => runner.try_graphics(device),
+                Err(error) => eprintln!("sem placa de vídeo: {error:#}"),
+            }
+        }
         for index in 0..total {
             let offset = index * stride;
             let size = segment_size.min(length - offset);
             let margin = (segment_size - size) / 2;
             let segment = extract(&normalized, offset as isize - margin as isize, segment_size);
-            let separated = self.run_segment(&segment)?;
+            let separated = run_segment(&mut runner, &mut self.spectrum, &segment)?;
             for (stem, channels) in output.iter_mut().enumerate() {
                 for (channel, target) in channels.iter_mut().enumerate() {
                     let start = (stem * 2 + channel) * segment_size + margin;
@@ -105,7 +132,7 @@ impl Separator {
             for (i, value) in weights[offset..offset + size].iter_mut().enumerate() {
                 *value += weight(i, segment_size);
             }
-            progress(index + 1, total);
+            report(index + 1, runner.on_graphics());
         }
 
         for channel in output.iter_mut().flatten() {
@@ -115,45 +142,44 @@ impl Separator {
         }
         Ok(STEMS.into_iter().zip(output).collect())
     }
+}
 
-    /// Recebe os dois canais em sequência e devolve as quatro faixas, também em sequência.
-    fn run_segment(&mut self, mix: &[f32]) -> Result<Vec<f32>> {
-        let size = mix.len() / 2;
-        let plane = self.spectrum.plane();
-        let mut spec = vec![0.0f32; 4 * plane];
-        for (signal, planes) in mix.chunks_exact(size).zip(spec.chunks_exact_mut(2 * plane)) {
-            let (real, imaginary) = planes.split_at_mut(plane);
-            self.spectrum.analyze(signal, real, imaginary)?;
-        }
-
-        let shape = [1, 4, self.spectrum.bins, self.spectrum.frames];
-        let spec = TensorRef::from_array_view((shape, spec.as_slice()))?;
-        let outputs = match self.model {
-            Model::Htdemucs => self.session.run(ort::inputs![
-                "mix" => TensorRef::from_array_view(([1, 2, size], mix))?,
-                "spec" => spec,
-            ])?,
-            Model::ScnetXl => self.session.run(ort::inputs!["spec" => spec])?,
-        };
-        // O htdemucs também devolve uma parte já em forma de onda.
-        let mut result = match self.model {
-            Model::Htdemucs => outputs["wave_out"].try_extract_tensor::<f32>()?.1.to_vec(),
-            Model::ScnetXl => vec![0.0; 8 * size],
-        };
-        let (_, spec_out) = outputs["spec_out"].try_extract_tensor::<f32>()?;
-        ensure!(
-            spec_out.len() == 16 * plane && result.len() == 8 * size,
-            "o modelo devolveu um formato inesperado"
-        );
-        for (planes, signal) in spec_out
-            .chunks_exact(2 * plane)
-            .zip(result.chunks_exact_mut(size))
-        {
-            let (real, imaginary) = planes.split_at(plane);
-            self.spectrum.synthesize_into(real, imaginary, signal)?;
-        }
-        Ok(result)
+/// Recebe os dois canais em sequência e devolve as quatro faixas, também em sequência.
+fn run_segment<L: FnMut() -> Result<Loaded>>(
+    runner: &mut Runner<Loaded, L>,
+    spectrum: &mut Spectrum,
+    mix: &[f32],
+) -> Result<Vec<f32>> {
+    let size = mix.len() / 2;
+    let plane = spectrum.plane();
+    let mut spec = vec![0.0f32; 4 * plane];
+    for (signal, planes) in mix.chunks_exact(size).zip(spec.chunks_exact_mut(2 * plane)) {
+        let (real, imaginary) = planes.split_at_mut(plane);
+        spectrum.analyze(signal, real, imaginary)?;
     }
+    let output = runner.run(Input {
+        wave: mix,
+        spectrum: &spec,
+        bins: spectrum.bins,
+        frames: spectrum.frames,
+    })?;
+    let mut result = output.wave;
+    if result.is_empty() {
+        result.resize(8 * size, 0.0);
+    }
+    ensure!(
+        output.spectrum.len() == 16 * plane && result.len() == 8 * size,
+        "o modelo devolveu um formato inesperado"
+    );
+    for (planes, signal) in output
+        .spectrum
+        .chunks_exact(2 * plane)
+        .zip(result.chunks_exact_mut(size))
+    {
+        let (real, imaginary) = planes.split_at(plane);
+        spectrum.synthesize_into(real, imaginary, signal)?;
+    }
+    Ok(result)
 }
 
 /// Média e desvio padrão da soma mono, usados pelo Demucs para normalizar a entrada.

@@ -21,7 +21,9 @@ export function App() {
   const [link, setLink] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const ready = !models?.some((model) => !model.optional && !model.installed);
+  const missing = models?.filter((model) => !model.optional && !model.installed) ?? [];
+  // Sem o componente da placa de vídeo, tudo funciona pelo processador.
+  const ready = missing.every((model) => model.name === "graphics");
 
   const report = useCallback((error: unknown) => setNotice(message(error)), []);
   const refresh = useCallback(() => {
@@ -108,8 +110,8 @@ export function App() {
         <Player key={`${current}-${version}`} id={current} onBack={close} onError={report} />
       ) : !models ? (
         <main />
-      ) : !ready && !skipped ? (
-        <Setup models={models} onChange={checkModels} onSkip={songs?.length ? () => setSkipped(true) : undefined} />
+      ) : missing.length > 0 && !skipped ? (
+        <Setup models={models} onChange={checkModels} onSkip={ready || songs?.length ? () => setSkipped(true) : undefined} />
       ) : (
         <Library
           songs={songs}

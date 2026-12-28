@@ -35,6 +35,8 @@ const HANDS_OFF = 4000;
 
 interface Props {
   id: string;
+  /** Outro painel está no lugar; o reconhecimento continua. */
+  hidden: boolean;
   lyrics: Words | null;
   onLyrics(lyrics: Words): void;
   /** Recebe a função que acompanha a posição, chamada a cada quadro da tela. */
@@ -44,7 +46,7 @@ interface Props {
 }
 
 /** Letra ao lado das faixas. Clicar em uma linha leva até ela. */
-export function Lyrics({ id, lyrics, onLyrics, follow, position, onSeek }: Props) {
+export function Lyrics({ id, hidden, lyrics, onLyrics, follow, position, onSeek }: Props) {
   const [work, setWork] = useState<Transcribing | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState<Line[] | null>(null);
@@ -81,7 +83,7 @@ export function Lyrics({ id, lyrics, onLyrics, follow, position, onSeek }: Props
   };
 
   return (
-    <aside className="lyrics" aria-label="Letra">
+    <aside className="side lyrics" aria-label="Letra" hidden={hidden}>
       <header>
         <h2>Letra</h2>
         {lyrics && !work && !draft && (

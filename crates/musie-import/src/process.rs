@@ -2,7 +2,9 @@ use std::io::{BufRead, BufReader, Read};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(unix)]
+use std::time::Instant;
 
 use anyhow::{Context, Result};
 
@@ -24,6 +26,9 @@ pub fn run(
     // O yt-dlp cria outros processos; o grupo permite encerrar todos juntos.
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(command, 0);
+    // Sem isto, o Windows abre uma janela de terminal para o processo.
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(command, 0x0800_0000);
     let mut group = Group(
         command
             .spawn()
@@ -86,6 +91,16 @@ impl Drop for Group {
                 std::thread::sleep(Duration::from_millis(20));
             }
             unsafe { libc::kill(group, libc::SIGKILL) };
+        }
+        #[cfg(windows)]
+        {
+            let mut end = Command::new("taskkill");
+            end.args(["/F", "/T", "/PID", &self.0.id().to_string()])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            std::os::windows::process::CommandExt::creation_flags(&mut end, 0x0800_0000);
+            let _ = end.status();
         }
         let _ = self.0.kill();
         let _ = self.0.wait();

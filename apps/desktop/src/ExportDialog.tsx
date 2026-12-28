@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { type Mix, type Song, type Stem, api } from "./api";
+import { usesEffects } from "./Effects";
 import { STEM_NAMES, message, signed, speedLabel } from "./format";
 
 interface Props {
@@ -16,6 +17,8 @@ export function ExportDialog({ song, mix, stem, onClose }: Props) {
   const [phase, setPhase] = useState<Phase>({ kind: "ready" });
   const [error, setError] = useState<string | null>(null);
   const [apply, setApply] = useState(false);
+  const [effects, setEffects] = useState(true);
+  const hasEffects = mix.tracks.some((track) => track.stem === stem && usesEffects(track));
   const changed = mix.speed !== 1 || mix.semitones !== 0;
   const what = stem ? STEM_NAMES[stem].toLowerCase() : "mix";
 
@@ -36,7 +39,7 @@ export function ExportDialog({ song, mix, stem, onClose }: Props) {
       if (!target) return;
       const path = /\.(mp3|wav)$/i.test(target) ? target : `${target}.mp3`;
       setPhase({ kind: "working", percent: 0 });
-      await api.exportSong(song.id, mix, { stem, apply_changes: apply }, path);
+      await api.exportSong(song.id, mix, { stem, apply_changes: apply, apply_effects: effects }, path);
       setPhase({ kind: "done", path });
     } catch (failure) {
       setPhase({ kind: "ready" });
@@ -62,8 +65,14 @@ export function ExportDialog({ song, mix, stem, onClose }: Props) {
           <p>
             {stem
               ? "Salva só esta faixa, em MP3 ou WAV."
-              : "Salva a música como você está ouvindo: volumes, mudos, velocidade e tom."}
+              : "Salva a música como você está ouvindo: volumes, mudos, efeitos, velocidade e tom."}
           </p>
+          {hasEffects && (
+            <label className="check">
+              <input type="checkbox" checked={effects} onChange={(event) => setEffects(event.target.checked)} />
+              Manter os efeitos desta faixa
+            </label>
+          )}
           {stem && changed && (
             <label className="check">
               <input type="checkbox" checked={apply} onChange={(event) => setApply(event.target.checked)} />

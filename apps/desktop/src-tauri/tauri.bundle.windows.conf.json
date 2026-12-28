@@ -1,0 +1,21 @@
+{
+  "bundle": {
+    "targets": ["nsis"],
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.ico"],
+    "externalBin": ["bundle/musie-worker"],
+    "resources": {
+      "bundle/onnxruntime.dll": "onnxruntime.dll",
+      "bundle/msvcp140.dll": "msvcp140.dll",
+      "bundle/msvcp140_1.dll": "msvcp140_1.dll",
+      "bundle/vcruntime140.dll": "vcruntime140.dll",
+      "bundle/vcruntime140_1.dll": "vcruntime140_1.dll",
+      "../../../crates/musie-model/LICENSES": "LICENCAS-DOS-MODELOS.txt"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["PortugueseBR", "English"]
+      }
+    }
+  }
+}

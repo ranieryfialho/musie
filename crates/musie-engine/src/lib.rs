@@ -1,5 +1,6 @@
 //! Reprodução, mixer, velocidade e tom.
 
+mod effects;
 mod feed;
 mod limiter;
 mod metronome;

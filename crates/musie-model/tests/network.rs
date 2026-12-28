@@ -6,7 +6,10 @@ use musie_model::Package;
 #[ignore = "baixa 1,7 GB"]
 fn installs_the_official_weights() {
     let dir = std::env::temp_dir().join(format!("musie-model-{}", std::process::id()));
-    let results = Package::ESSENTIAL.into_iter().chain(Package::OPTIONAL);
+    let results = Package::ESSENTIAL
+        .into_iter()
+        .chain(Package::OPTIONAL)
+        .chain(Package::GRAPHICS);
     let results: Vec<_> = results
         .map(|package| {
             let mut last = 0.0;
@@ -24,5 +27,5 @@ fn installs_the_official_weights() {
         result.unwrap();
     }
     assert!(stopped.is_err());
-    assert_eq!(files, 6);
+    assert_eq!(files, 6 + usize::from(Package::GRAPHICS.is_some()));
 }

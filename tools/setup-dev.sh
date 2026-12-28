@@ -28,7 +28,8 @@ if [[ ! -f $data/lib/$target ]]; then
     "https://github.com/microsoft/onnxruntime/releases/download/v$version/$archive"
   echo "$sha256  $work/$archive" | sha256sum -c --quiet
   if [[ $archive == *.zip ]]; then
-    unzip -q "$work/$archive" "$name/lib/$source" -d "$work"
+    # O tar do Windows abre zip; o do Git Bash, não.
+    "$(cygpath "$SYSTEMROOT")/System32/tar.exe" -xf "$(cygpath -w "$work/$archive")" -C "$(cygpath -w "$work")"
   else
     tar xzf "$work/$archive" -C "$work"
   fi

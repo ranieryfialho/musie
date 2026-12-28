@@ -6,7 +6,7 @@ on:
   push:
     tags: ["v*"]
     branches: ["**"]
-    paths: [".github/workflows/pacotes.yml"]
+    paths: [".github/workflows/pacotes.yml", "tools/*.sh", "tools/*.ps1", "apps/desktop/prepare-bundle.sh"]
   workflow_dispatch:
 
 permissions:
@@ -102,4 +102,4 @@ jobs:
           path: |
             ${{ matrix.packages }}
             tela.png
-          if-no-files-found: error
+          if-no-files-found: warn

@@ -1,4 +1,4 @@
-import { type Analysis, type Api, type Job, type Lyrics, type Mix, type ModelInfo, type Song, STEMS } from "./types";
+import { type Analysis, type Api, type Job, type Lyrics, type Mix, type ModelInfo, type Song, NO_EFFECTS, STEMS } from "./types";
 
 /** Dados fictícios para trabalhar na tela pelo navegador, sem o aplicativo. */
 export function createMock(): Api {
@@ -16,7 +16,7 @@ export function createMock(): Api {
   ];
   const mixes = new Map<string, Mix>();
   const emptyMix = (): Mix => ({
-    tracks: STEMS.map((stem) => ({ stem, gain: 1, pan: 0, muted: false, solo: false })),
+    tracks: STEMS.map((stem) => ({ stem, gain: 1, pan: 0, muted: false, solo: false, effects: NO_EFFECTS })),
     master: 1,
     speed: 1,
     semitones: 0,
@@ -58,12 +58,13 @@ export function createMock(): Api {
   };
   const installed = !location.search.includes("sem-modelo");
   let models: ModelInfo[] = [
-    { name: "htdemucs", bytes: 84_141_911, installed, optional: false },
-    { name: "beats", bytes: 8_451_101, installed, optional: false },
-    { name: "chords", bytes: 12_229_576, installed, optional: false },
-    { name: "whisper-small", bytes: 251_516_681, installed, optional: false },
-    { name: "scnet-xl", bytes: 214_000_000, installed: false, optional: true },
-    { name: "whisper-turbo", bytes: 1_087_361_337, installed: false, optional: true },
+    { name: "htdemucs", bytes: 84_141_911, installed, optional: false, card: null },
+    { name: "beats", bytes: 8_451_101, installed, optional: false, card: null },
+    { name: "chords", bytes: 12_229_576, installed, optional: false, card: null },
+    { name: "whisper-small", bytes: 251_516_681, installed, optional: false, card: null },
+    { name: "graphics", bytes: 18_122_790, installed: installed && !location.search.includes("placa-nova"), optional: false, card: "NVIDIA GeForce RTX 3060" },
+    { name: "scnet-xl", bytes: 214_000_000, installed: false, optional: true, card: null },
+    { name: "whisper-turbo", bytes: 1_087_361_337, installed: false, optional: true, card: null },
   ];
   const lyrics = new Map<string, Lyrics>();
   let transcribing = 0;

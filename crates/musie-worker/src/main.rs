@@ -54,14 +54,19 @@ fn separate(request: &SeparationRequest) -> Result<(Vec<StemFile>, u64)> {
     emit(&WorkerEvent::Decoding);
     let mix = musie_audio::load(&request.input, SAMPLE_RATE)?;
     emit(&WorkerEvent::LoadingModel);
-    let mut separator = Separator::load(
+    let mut separator = Separator::new(
         &request.runtime,
         request.model,
         &request.model_path,
         request.threads,
+        request.graphics.as_deref(),
     )?;
-    let separated = separator.separate(&mix.channels, |completed, total| {
-        emit(&WorkerEvent::Separating { completed, total });
+    let separated = separator.separate(&mix.channels, |progress| {
+        emit(&WorkerEvent::Separating {
+            completed: progress.completed,
+            total: progress.total,
+            graphics: progress.on_graphics,
+        });
     })?;
 
     emit(&WorkerEvent::Writing);

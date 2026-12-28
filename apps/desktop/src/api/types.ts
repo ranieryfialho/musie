@@ -1,12 +1,36 @@
 export const STEMS = ["vocals", "drums", "bass", "other"] as const;
 export type Stem = (typeof STEMS)[number];
 
+export interface Amount {
+  on: boolean;
+  /** De 0 a 1. */
+  amount: number;
+}
+
+export interface Effects {
+  /** Ganhos em decibéis, de -12 a 12. */
+  equalizer: { on: boolean; low: number; mid: number; high: number };
+  compressor: Amount;
+  /** `time` em segundos. */
+  echo: Amount & { time: number };
+  reverb: Amount;
+}
+
+/** Os mesmos padrões do motor de áudio. */
+export const NO_EFFECTS: Effects = {
+  equalizer: { on: false, low: 0, mid: 0, high: 0 },
+  compressor: { on: false, amount: 0.4 },
+  echo: { on: false, amount: 0.4, time: 0.35 },
+  reverb: { on: false, amount: 0.4 },
+};
+
 export interface Track {
   stem: Stem;
   gain: number;
   pan: number;
   muted: boolean;
   solo: boolean;
+  effects: Effects;
 }
 
 export interface Region {
@@ -101,10 +125,12 @@ export type Model = "htdemucs" | "scnet-xl";
 
 /** Modelo que o aplicativo baixa. */
 export interface ModelInfo {
-  name: Model | Transcriber | "beats" | "chords";
+  name: Model | Transcriber | "beats" | "chords" | "graphics";
   bytes: number;
   installed: boolean;
   optional: boolean;
+  /** Placa de vídeo encontrada, só em `graphics`. */
+  card: string | null;
 }
 
 export interface Song {
@@ -138,6 +164,7 @@ export interface Job {
 export interface ExportOptions {
   stem: Stem | null;
   apply_changes: boolean;
+  apply_effects: boolean;
 }
 
 export interface Video {

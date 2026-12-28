@@ -76,9 +76,27 @@ pub fn checksum(list: &str, name: &str) -> Option<String> {
     })
 }
 
+/// Resumo de uma lista com um arquivo só, em qualquer formato: o do Deno para
+/// Windows vem do PowerShell.
+pub fn any_checksum(list: &str) -> Option<String> {
+    list.split_whitespace()
+        .find(|word| word.len() == 64 && word.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .map(str::to_owned)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_a_single_checksum_in_any_format() {
+        let hash = "AB".repeat(32);
+        let powershell =
+            format!("\r\nAlgorithm : SHA256\r\nHash      : {hash}\r\nPath : C:\\a.zip\r\n");
+        assert_eq!(any_checksum(&powershell), Some(hash.clone()));
+        assert_eq!(any_checksum(&format!("{hash}  a.zip\n")), Some(hash));
+        assert_eq!(any_checksum("Not Found"), None);
+    }
 
     #[test]
     fn finds_the_exact_name() {

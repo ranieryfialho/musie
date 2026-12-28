@@ -8,18 +8,22 @@ interface RangeProps {
   min: number;
   max: number;
   reset: number;
+  step?: number;
+  /** Valor por extenso; sem ele, em porcentagem. */
+  text?: string;
   onChange(value: number): void;
 }
 
-export function Slider({ label, value, min, max, reset, onChange }: RangeProps) {
+export function Slider({ label, value, min, max, reset, step = 0.01, text, onChange }: RangeProps) {
   return (
     <input
       type="range"
       aria-label={label}
-      title={`${label}: ${Math.round(value * 100)}% (duplo clique restaura)`}
+      aria-valuetext={text}
+      title={`${label}: ${text ?? `${Math.round(value * 100)}%`} (duplo clique restaura)`}
       min={min}
       max={max}
-      step={0.01}
+      step={step}
       value={value}
       style={{ "--fill": `${((value - min) / (max - min)) * 100}%` } as CSSProperties}
       onChange={(event) => onChange(Number(event.target.value))}

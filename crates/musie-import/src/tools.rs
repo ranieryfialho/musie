@@ -1,3 +1,4 @@
+use std::env::consts::EXE_SUFFIX;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -22,7 +23,15 @@ const ASSETS: Option<(&str, &str)> = Some(("yt-dlp_linux", "deno-x86_64-unknown-
 #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
 const ASSETS: Option<(&str, &str)> =
     Some(("yt-dlp_linux_aarch64", "deno-aarch64-unknown-linux-gnu.zip"));
-#[cfg(not(target_os = "linux"))]
+#[cfg(all(windows, target_arch = "x86_64"))]
+const ASSETS: Option<(&str, &str)> = Some(("yt-dlp.exe", "deno-x86_64-pc-windows-msvc.zip"));
+#[cfg(not(any(
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    all(windows, target_arch = "x86_64")
+)))]
 const ASSETS: Option<(&str, &str)> = None;
 
 pub enum Downloaded {
@@ -51,11 +60,11 @@ impl Toolbox {
     }
 
     fn yt_dlp(&self) -> PathBuf {
-        self.dir.join("yt-dlp")
+        self.dir.join(format!("yt-dlp{EXE_SUFFIX}"))
     }
 
     fn deno(&self) -> PathBuf {
-        self.dir.join("deno")
+        self.dir.join(format!("deno{EXE_SUFFIX}"))
     }
 
     /// A data deste arquivo registra a última verificação de atualização.
@@ -92,13 +101,15 @@ impl Toolbox {
         if !self.deno().is_file() {
             let sums =
                 web::text(&format!("{DENO}/{deno}.sha256sum")).context("sem acesso ao Deno")?;
-            let hash =
-                web::checksum(&sums, deno).context("lista de verificação do Deno inválida")?;
+            let hash = web::any_checksum(&sums).context("lista de verificação do Deno inválida")?;
             let archive = self.dir.join("deno.zip");
             web::download(&format!("{DENO}/{deno}"), &hash, &archive, &mut advance)?;
             let partial = self.dir.join("deno.parcial");
             let mut zip = zip::ZipArchive::new(fs::File::open(&archive)?)?;
-            std::io::copy(&mut zip.by_name("deno")?, &mut fs::File::create(&partial)?)?;
+            std::io::copy(
+                &mut zip.by_name(&format!("deno{EXE_SUFFIX}"))?,
+                &mut fs::File::create(&partial)?,
+            )?;
             publish(&partial, &self.deno())?;
             fs::remove_file(&archive)?;
         }

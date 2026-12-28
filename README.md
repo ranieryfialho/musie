@@ -6,11 +6,13 @@ Created in [T3 Code](https://t3.codes).
 
 Separador de faixas para músicos, em Rust. Tudo roda no seu computador, sem servidor e sem conta.
 
-> Em desenvolvimento, por enquanto só para Linux x86_64.
+> Em desenvolvimento. Para Windows 10 ou 11 e Linux, em computadores x86_64.
 
 - Separa a música em voz, bateria, baixo e outros, em qualidade rápida ou alta
 - Importa arquivos ou links do YouTube e do Spotify
+- Usa a placa de vídeo quando ela for mais rápida, e o processador nos outros casos
 - Mixer com volume, lado, mudo e solo por faixa
+- Efeitos por faixa: equalizador, compressor, eco e reverberação
 - Velocidade de 0,5× a 1,5× e tom de −12 a +12 semitons, independentes; a bateria não muda de tom
 - Metrônomo que segue as batidas da música, com volume, lado e 0,5×, 1× ou 2×
 - Acordes, tom e BPM reconhecidos no próprio computador, sempre no tom e na velocidade atuais
@@ -18,7 +20,13 @@ Separador de faixas para músicos, em Rust. Tudo roda no seu computador, sem ser
 - Repetição de um trecho
 - Exporta uma faixa ou a mixagem em MP3 ou WAV
 
-## Preparar
+## Instalar
+
+O instalador do Windows (`.exe`) e os pacotes do Linux (`.AppImage` e `.deb`) são compilados e testados pelo GitHub:
+abra a execução mais recente de "Pacotes" na página Actions e baixe o arquivo em "Artifacts". O `.exe` ainda não tem
+assinatura digital, então o Windows mostra um aviso na primeira vez: escolha "Mais informações" e "Executar assim mesmo".
+
+## Preparar para desenvolver
 
 Requer Rust, Node.js, um compilador C e as bibliotecas do sistema. No Ubuntu:
 
@@ -28,6 +36,8 @@ sudo apt install build-essential pkg-config clang libasound2-dev libssl-dev \
 ./tools/setup-dev.sh              # baixa o ONNX Runtime, uma única vez
 cd apps/desktop && npm install
 ```
+
+No Windows, use o Visual Studio Build Tools com C++ e rode os comandos no Git Bash.
 
 ## Usar
 
@@ -56,6 +66,16 @@ cargo build --release
 
 O modelo de alta qualidade pode ser baixado na primeira abertura ou quando for usado. Uma música já separada pode ser refeita em alta
 qualidade sem perder os ajustes. Cada minuto de música ocupa cerca de 42 MB na biblioteca.
+
+## Placa de vídeo
+
+Se houver uma placa NVIDIA, AMD ou Intel, a primeira abertura também baixa o
+[componente WebGPU do ONNX Runtime](https://pypi.org/project/onnxruntime-ep-webgpu/) (18 MB no Windows, 7 MB no Linux).
+Ele usa o Direct3D 12 ou o Vulkan, com os mesmos modelos, sem instalar CUDA.
+
+Em cada música, o musie faz o primeiro trecho nos dois e compara o resultado; no segundo, mede o tempo. A placa só fica
+com o trabalho se acertar e for mais rápida. Se ela falhar no meio, o processador continua de onde parou. Batidas,
+acordes e letra usam sempre o processador.
 
 ## Batidas e acordes
 
@@ -95,6 +115,7 @@ Baixar vídeos contraria os termos de uso do YouTube. Use com músicas que você
 
 ```bash
 cargo test
+python3 tools/test-song.py musica.wav   # cria uma música curta para o teste abaixo
 MUSIE_TEST_SONG=/caminho/musica.mp3 cargo test --release -p musie-app -- --ignored   # com o modelo real
 cargo test -p musie-analysis -- --ignored   # batidas e acordes de uma música sintetizada
 cargo test -p musie-import -p musie-model -- --ignored   # links e modelo, usando a internet

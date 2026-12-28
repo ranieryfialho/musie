@@ -280,6 +280,8 @@ struct ModelInfo {
     bytes: u64,
     installed: bool,
     optional: bool,
+    /// Placa de vídeo encontrada, para o componente que a usa.
+    card: Option<String>,
 }
 
 #[tauri::command(async)]
@@ -289,16 +291,20 @@ fn models(app: State<'_, App>) -> Vec<ModelInfo> {
         bytes: package.bytes(),
         installed: app.library.installed(package),
         optional,
+        card: (package == Package::Graphics)
+            .then(|| app.library.graphics_card().map(str::to_owned))
+            .flatten(),
     };
-    let essential = Package::ESSENTIAL.map(|package| info(package, false));
+    let essential = app.library.essential();
+    let essential = essential.into_iter().map(|package| info(package, false));
     let optional = Package::OPTIONAL.map(|package| info(package, true));
-    essential.into_iter().chain(optional).collect()
+    essential.chain(optional).collect()
 }
 
 /// Instala os modelos necessários que faltarem e os opcionais escolhidos.
 #[tauri::command(async)]
 fn install_models(handle: AppHandle, app: State<'_, App>, optional: Vec<String>) -> Answer<()> {
-    let mut packages = Package::ESSENTIAL.to_vec();
+    let mut packages = app.library.essential();
     packages.extend(optional.iter().filter_map(|name| Package::from_name(name)));
     let mut progress = percent(&handle, "models-progress");
     app.library
@@ -343,7 +349,7 @@ fn export_song(
 }
 
 fn setup(app: &AppHandle) -> anyhow::Result<App> {
-    let root = app.path().data_dir()?.join("musie");
+    let root = musie_app::data_dir()?;
     let library = Arc::new(Library::open(&root)?);
     let executable = std::env::current_exe()?;
     let tools = Tools {
@@ -376,10 +382,10 @@ fn runtime_path(app: &AppHandle, root: &Path) -> PathBuf {
     let bundled = app
         .path()
         .resource_dir()
-        .map(|dir| dir.join("libonnxruntime.so"));
+        .map(|dir| dir.join(musie_app::RUNTIME));
     match bundled {
         Ok(path) if path.is_file() => path,
-        _ => root.join("lib/libonnxruntime.so"),
+        _ => root.join("lib").join(musie_app::RUNTIME),
     }
 }
 
@@ -388,6 +394,16 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let state = setup(app.handle())?;
+            // O Windows não troca as faixas de uma música enquanto elas estão abertas.
+            let handle = app.handle().clone();
+            state.library.before_replacing(move |id| {
+                let app = handle.state::<App>();
+                let mut current = app.current.lock().unwrap_or_else(PoisonError::into_inner);
+                if current.as_deref() == Some(id) {
+                    *current = None;
+                    app.player.close();
+                }
+            });
             app.manage(state);
             Ok(())
         })

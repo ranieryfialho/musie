@@ -4,6 +4,7 @@ use anyhow::{Result, ensure};
 use musie_domain::{Beat, Mix, SAMPLE_RATE, Stem};
 use signalsmith_stretch::Stretch;
 
+use crate::effects::Chain;
 use crate::limiter::{DELAY, Limiter};
 use crate::metronome::Metronome;
 use crate::source::Source;
@@ -16,6 +17,7 @@ const TONALITY_LIMIT: f32 = 8_000.0 / SAMPLE_RATE as f32;
 struct Voice {
     source: Source,
     stretch: Stretch,
+    effects: Chain,
     gains: [f32; 2],
     input: Vec<[f32; 2]>,
     output: Vec<[f32; 2]>,
@@ -49,6 +51,7 @@ impl Renderer {
                 Ok(Voice {
                     source: Source::open(*stem, path)?,
                     stretch: Stretch::preset_default(2, SAMPLE_RATE),
+                    effects: Chain::new(),
                     gains: [0.0; 2],
                     input: Vec::new(),
                     output: Vec::new(),
@@ -126,6 +129,7 @@ impl Renderer {
             (end - start >= CROSSFADE * 2).then_some((start, end))
         });
         for voice in &mut self.voices {
+            voice.effects.set(&self.mix.effects(voice.source.stem));
             let semitones = if voice.source.stem == Stem::Drums {
                 0.0
             } else {
@@ -151,6 +155,7 @@ impl Renderer {
         self.master = self.mix.master;
         for voice in &mut self.voices {
             voice.gains = self.mix.channel_gains(voice.source.stem);
+            voice.effects.reset();
         }
         self.metronome_gains = self.mix.metronome_gains();
         if self.stretching() {
@@ -249,11 +254,12 @@ impl Renderer {
                 voice
                     .stretch
                     .process(voice.input.as_flattened(), voice.output.as_flattened_mut());
-                &voice.output
+                &mut voice.output
             } else {
-                &voice.input
+                &mut voice.input
             };
-            // O volume entra depois do ajuste de tempo, para responder na hora.
+            // Efeitos e volume entram depois do ajuste de tempo, para responder na hora.
+            voice.effects.process(audio);
             let target = self.mix.channel_gains(voice.source.stem);
             let step = [0, 1].map(|c| (target[c] - voice.gains[c]) / count as f32);
             for (i, (frame, sum)) in audio.iter().zip(output.as_chunks_mut::<2>().0).enumerate() {
@@ -423,6 +429,37 @@ mod tests {
         assert!(!renderer.set_mix(mix).unwrap());
         let output = render(&mut renderer, 0.2);
         assert!(rms(&output[2048..]) < 1e-6);
+    }
+
+    #[test]
+    fn effects_belong_to_their_track_and_answer_at_once() {
+        let fixture = Fixture::new(vec![
+            (Stem::Vocals, tone(8_000.0, 4.0)),
+            (Stem::Bass, vec![0.0; 44_100 * 4]),
+        ]);
+        for speed in [1.0, 0.8] {
+            let mut mix = Mix {
+                speed,
+                ..Mix::default()
+            };
+            let mut renderer = Renderer::open(&fixture.stems, mix.clone()).unwrap();
+            let before = rms(&render(&mut renderer, 0.5));
+            let cut = |mix: &mut Mix, stem: Stem| {
+                let track = mix.tracks.iter_mut().find(|track| track.stem == stem);
+                let equalizer = &mut track.unwrap().effects.equalizer;
+                equalizer.on = true;
+                equalizer.high = -12.0;
+            };
+            cut(&mut mix, Stem::Bass);
+            assert!(!renderer.set_mix(mix.clone()).unwrap());
+            let other = rms(&render(&mut renderer, 0.5));
+            assert!((other / before - 1.0).abs() < 0.05, "{other} {before}");
+            cut(&mut mix, Stem::Vocals);
+            renderer.set_mix(mix).unwrap();
+            render(&mut renderer, 0.1);
+            let after = rms(&render(&mut renderer, 0.5));
+            assert!(after < before * 0.35, "{after} {before}");
+        }
     }
 
     #[test]

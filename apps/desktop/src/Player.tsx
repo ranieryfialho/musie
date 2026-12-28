@@ -11,6 +11,7 @@ import {
   Play,
   Repeat,
   Rewind,
+  SlidersHorizontal,
   Volume2,
 } from "lucide-react";
 import { type CSSProperties, type PointerEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -30,6 +31,7 @@ import {
 import { Chords } from "./Chords";
 import { Lyrics } from "./Lyrics";
 import { Menu, PanKnob, Slider, StepPanel } from "./controls";
+import { Effects, usesEffects } from "./Effects";
 import { ExportDialog } from "./ExportDialog";
 import { STEM_NAMES, clamp, message, naming, signed, speedLabel, time } from "./format";
 import { Waveform } from "./Waveform";
@@ -58,6 +60,8 @@ export function Player({ id, onBack, onError }: Props) {
   const [showChords, setShowChords] = useState(() => localStorage.getItem("acordes") === "sim");
   const [lyrics, setLyrics] = useState<Words | null>(null);
   const [showLyrics, setShowLyrics] = useState(false);
+  /** Faixa com o painel de efeitos aberto. */
+  const [effectsOf, setEffectsOf] = useState<Stem | null>(null);
   const [playing, setPlaying] = useState(false);
   const [exporting, setExporting] = useState<Stem | "mix" | null>(null);
 
@@ -341,7 +345,17 @@ export function Player({ id, onBack, onError }: Props) {
                 style={{ "--stem": `var(--lane-${order + 1})`, "--row": order + 2 } as CSSProperties}
                 aria-label={name}
               >
-                <Strip name={name} track={track} onChange={(values) => setTrack(track.stem, values)} />
+                <Strip name={name} track={track} onChange={(values) => setTrack(track.stem, values)}>
+                  <button
+                    type="button"
+                    className={`effects-button ${usesEffects(track) ? "changed" : ""}`}
+                    title={`Efeitos de ${name.toLowerCase()}`}
+                    aria-pressed={effectsOf === track.stem}
+                    onClick={() => setEffectsOf(effectsOf === track.stem ? null : track.stem)}
+                  >
+                    <SlidersHorizontal size={14} />
+                  </button>
+                </Strip>
                 <Lane duration={duration} onSeek={seek}>
                   <Waveform peaks={peaks.subarray(index * slice, (index + 1) * slice)} />
                 </Lane>
@@ -417,12 +431,22 @@ export function Player({ id, onBack, onError }: Props) {
         </div>
         {showLyrics && (
           <Lyrics
+            hidden={effectsOf !== null}
             id={id}
             lyrics={lyrics}
             onLyrics={setLyrics}
             follow={followLyrics}
             position={position}
             onSeek={seek}
+          />
+        )}
+        {effectsOf && (
+          <Effects
+            tracks={mix.tracks}
+            stem={effectsOf}
+            onStem={setEffectsOf}
+            onChange={(stem, effects) => setTrack(stem, { effects })}
+            onClose={() => setEffectsOf(null)}
           />
         )}
       </div>
@@ -503,8 +527,11 @@ export function Player({ id, onBack, onError }: Props) {
             aria-pressed={showLyrics}
             title="Mostrar a letra"
             onClick={() => {
-              setShowLyrics(!showLyrics);
-              localStorage.setItem("letra", showLyrics ? "não" : "sim");
+              // Com os efeitos na frente, o botão traz a letra de volta.
+              const show = !showLyrics || effectsOf !== null;
+              setEffectsOf(null);
+              setShowLyrics(show);
+              localStorage.setItem("letra", show ? "sim" : "não");
             }}
           >
             <MessageSquareQuote size={17} aria-hidden /> Letra
@@ -537,7 +564,13 @@ export function Player({ id, onBack, onError }: Props) {
 type Levels = Pick<Track, "gain" | "pan" | "muted" | "solo">;
 
 /** Mudo, solo, volume e lado de uma faixa. */
-function Strip({ name, track, onChange }: { name: string; track: Levels; onChange(values: Partial<Levels>): void }) {
+function Strip(props: {
+  name: string;
+  track: Levels;
+  onChange(values: Partial<Levels>): void;
+  children?: React.ReactNode;
+}) {
+  const { name, track, onChange } = props;
   return (
     <div className="controls">
       <div className="track-name">
@@ -560,6 +593,7 @@ function Strip({ name, track, onChange }: { name: string; track: Levels; onChang
           S
         </button>
         <strong>{name}</strong>
+        {props.children}
       </div>
       <Slider
         label={`Volume de ${name.toLowerCase()}`}

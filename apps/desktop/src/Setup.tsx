@@ -7,6 +7,7 @@ const NAMES: Record<ModelInfo["name"], string> = {
   htdemucs: "Separação das faixas",
   beats: "Batidas e compassos",
   chords: "Acordes e tom",
+  graphics: "Uso da placa de vídeo",
   "whisper-small": "Letra",
   "scnet-xl": "Separação em alta qualidade",
   "whisper-turbo": "Letra em alta qualidade",
@@ -60,9 +61,12 @@ export function Setup({ models, onChange, onSkip }: Props) {
           YouTube e do Spotify precisam de internet.
         </p>
         <ul>
-          {essential.map(({ name, bytes, installed }) => (
+          {essential.map(({ name, bytes, installed, card }) => (
             <li key={name}>
-              <span>{NAMES[name]}</span>
+              <span>
+                {NAMES[name]}
+                {card && <small>{card}</small>}
+              </span>
               {installed ? (
                 <span className="installed">
                   <Check size={15} aria-hidden /> Instalado

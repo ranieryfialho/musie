@@ -5,25 +5,47 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
-use musie_app::{ExportOptions, Imported, Library, Tools, export};
+use musie_app::{ExportOptions, Imported, Library, RUNTIME, Tools, data_dir, export};
 use musie_domain::{Line, Mix, Model, Stem, Transcriber};
 use musie_model::Package;
+
+fn link(from: &Path, to: &Path) {
+    if from.is_file() {
+        return std::fs::hard_link(from, to)
+            .or_else(|_| std::fs::copy(from, to).map(|_| ()))
+            .unwrap();
+    }
+    std::fs::create_dir(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        link(&entry.path(), &to.join(entry.file_name()));
+    }
+}
 
 #[test]
 #[ignore = "usa o modelo real"]
 fn imports_once_and_exports() {
     let song = PathBuf::from(std::env::var("MUSIE_TEST_SONG").expect("defina MUSIE_TEST_SONG"));
-    let data = PathBuf::from(std::env::var("HOME").unwrap()).join(".local/share/musie");
+    let data = data_dir().unwrap();
     let root = std::env::temp_dir().join(format!("musie-library-{}", std::process::id()));
+    // Os modelos ficam na pasta de dados, para não baixar a cada teste.
+    let installed = Library::open(&data).unwrap();
+    // O componente de vídeo entra mesmo sem placa, para conferir o download.
+    let packages: Vec<_> = Package::ESSENTIAL
+        .into_iter()
+        .chain(Package::GRAPHICS)
+        .collect();
+    installed.install(&packages, |_| Ok(())).unwrap();
     let library = Library::open(&root).unwrap();
     std::fs::create_dir_all(root.join("models")).unwrap();
-    for package in Package::ESSENTIAL {
-        let installed = data.join("models").join(package.file_name());
-        std::os::unix::fs::symlink(installed, library.model_path(package)).unwrap();
+    for package in packages {
+        link(&installed.model_path(package), &library.model_path(package));
     }
     let tools = Tools {
-        worker: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/release/musie-worker"),
-        runtime: data.join("lib/libonnxruntime.so"),
+        worker: Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/release/musie-worker")
+            .with_extension(std::env::consts::EXE_EXTENSION),
+        runtime: data.join("lib").join(RUNTIME),
     };
 
     let already = AtomicBool::new(true);
@@ -98,6 +120,7 @@ fn imports_once_and_exports() {
         let options = ExportOptions {
             stem,
             apply_changes,
+            apply_effects: false,
         };
         export(
             &stems,

@@ -4,6 +4,8 @@
 //! `tools/export-models/make_recipe.py`, com o grafo ONNX e a posição de cada
 //! tensor. O arquivo montado é conferido e sai sempre idêntico ao original.
 
+mod graphics;
+
 use std::fs::{self, File};
 use std::io::{BufWriter, Cursor, Read, Seek, SeekFrom, Write};
 use std::path::Path;
@@ -15,6 +17,8 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use zip::ZipArchive;
 
+pub use graphics::LIBRARY as GRAPHICS_LIBRARY;
+
 /// Parte da barra de progresso reservada ao download.
 const DOWNLOAD_SHARE: f64 = 0.95;
 
@@ -25,6 +29,8 @@ pub enum Package {
     Beats,
     Chords,
     Lyrics(Transcriber),
+    /// Componente do ONNX Runtime que usa a placa de vídeo, de qualquer marca.
+    Graphics,
 }
 
 impl Package {
@@ -40,6 +46,13 @@ impl Package {
         Self::Lyrics(Transcriber::Turbo),
     ];
 
+    /// Ausente nos sistemas em que o componente não existe.
+    pub const GRAPHICS: Option<Self> = if graphics::PUBLISHED.is_some() {
+        Some(Self::Graphics)
+    } else {
+        None
+    };
+
     pub fn from_name(name: &str) -> Option<Self> {
         let mut all = Self::ESSENTIAL.into_iter().chain(Self::OPTIONAL);
         all.find(|package| package.name() == name)
@@ -52,13 +65,15 @@ impl Package {
             Self::Chords => "chords",
             Self::Lyrics(Transcriber::Small) => "whisper-small",
             Self::Lyrics(Transcriber::Turbo) => "whisper-turbo",
+            Self::Graphics => "graphics",
         }
     }
 
-    /// Arquivo na pasta de modelos ou, no caso da letra, pasta com os três arquivos.
+    /// Arquivo ou pasta na pasta de modelos.
     pub fn file_name(self) -> String {
         match self {
             Self::Lyrics(_) => self.name().to_owned(),
+            Self::Graphics => graphics::FOLDER.to_owned(),
             _ => format!("{}.onnx", self.name()),
         }
     }
@@ -74,6 +89,10 @@ impl Package {
                 let [encoder, decoder, tokenizer] = &lyrics_files(model).1;
                 encoder.bytes + decoder.bytes + tokenizer.bytes
             }
+            Self::Graphics => match graphics::PUBLISHED {
+                Some((_, bytes, _)) => bytes,
+                None => 0,
+            },
         }
     }
 
@@ -84,7 +103,7 @@ impl Package {
             Self::Separation(Model::ScnetXl) => include_bytes!("../scnet-xl.recipe.zip"),
             Self::Beats => include_bytes!("../beats.recipe.zip"),
             Self::Chords => include_bytes!("../chords.recipe.zip"),
-            Self::Lyrics(_) => return None,
+            Self::Lyrics(_) | Self::Graphics => return None,
         })
     }
 }
@@ -195,6 +214,9 @@ pub fn install(
     fs::create_dir_all(target.parent().context("pasta de modelos inválida")?)?;
     if let Package::Lyrics(model) = package {
         return download_all(model, target, &mut progress);
+    }
+    if package == Package::Graphics {
+        return graphics::install(target, &mut progress);
     }
     let kit = package.recipe().context("modelo sem receita")?;
     let mut kit = ZipArchive::new(Cursor::new(kit))?;

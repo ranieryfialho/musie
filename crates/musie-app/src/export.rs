@@ -6,7 +6,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use mp3lame_encoder::{
     Bitrate, Builder, FlushNoGap, InterleavedPcm, Quality, max_required_buffer_size,
 };
-use musie_domain::{Beat, Metronome, Mix, SAMPLE_RATE, Stem, Track};
+use musie_domain::{Beat, Effects, Metronome, Mix, SAMPLE_RATE, Stem, Track};
 use musie_engine::Renderer;
 use serde::Deserialize;
 
@@ -18,6 +18,8 @@ pub struct ExportOptions {
     pub stem: Option<Stem>,
     /// Aplica a velocidade e o tom atuais a uma faixa sozinha.
     pub apply_changes: bool,
+    /// Mantém os efeitos em uma faixa sozinha.
+    pub apply_effects: bool,
 }
 
 /// Exporta para `.wav` ou `.mp3`, conforme a extensão. O arquivo só aparece no
@@ -32,7 +34,14 @@ pub fn export(
 ) -> Result<()> {
     let mix = match options.stem {
         Some(stem) => Mix {
-            tracks: vec![Track::new(stem)],
+            tracks: vec![Track {
+                effects: if options.apply_effects {
+                    mix.effects(stem)
+                } else {
+                    Effects::default()
+                },
+                ..Track::new(stem)
+            }],
             master: 1.0,
             region: None,
             metronome: Metronome::default(),

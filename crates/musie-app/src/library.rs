@@ -1,7 +1,8 @@
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError, TryLockError};
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
@@ -41,11 +42,16 @@ pub enum Imported {
     Cancelled,
 }
 
+type Replacing = Box<dyn Fn(&str) + Send + Sync>;
+
 pub struct Library {
     root: PathBuf,
     store: Mutex<Store>,
     installing: Mutex<()>,
     analyzing: Mutex<()>,
+    graphics: OnceLock<Option<String>>,
+    /// Chamada antes de trocar as faixas de uma música.
+    replacing: OnceLock<Replacing>,
     /// Uma separação ou transcrição por vez: cada uma usa toda a CPU e alguns GB.
     working: Mutex<()>,
 }
@@ -61,8 +67,15 @@ impl Library {
             store,
             installing: Mutex::new(()),
             analyzing: Mutex::new(()),
+            graphics: OnceLock::new(),
+            replacing: OnceLock::new(),
             working: Mutex::new(()),
         })
+    }
+
+    /// Registra quem precisa soltar os arquivos de uma música antes da troca das faixas.
+    pub fn before_replacing(&self, action: impl Fn(&str) + Send + Sync + 'static) {
+        let _ = self.replacing.set(Box::new(action));
     }
 
     fn store(&self) -> MutexGuard<'_, Store> {
@@ -71,6 +84,26 @@ impl Library {
 
     pub fn model_path(&self, package: Package) -> PathBuf {
         self.root.join("models").join(package.file_name())
+    }
+
+    /// Nome da placa de vídeo deste computador.
+    pub fn graphics_card(&self) -> Option<&str> {
+        self.graphics
+            .get_or_init(|| Package::GRAPHICS.and_then(|_| crate::graphics::detect()))
+            .as_deref()
+    }
+
+    /// O que é preciso baixar neste computador para usar o aplicativo.
+    pub fn essential(&self) -> Vec<Package> {
+        let graphics = Package::GRAPHICS.filter(|_| self.graphics_card().is_some());
+        Package::ESSENTIAL.into_iter().chain(graphics).collect()
+    }
+
+    /// Componente da placa de vídeo, se houver placa e ele já tiver sido baixado.
+    pub fn graphics_library(&self) -> Option<PathBuf> {
+        let package = Package::GRAPHICS.filter(|package| self.installed(*package))?;
+        self.graphics_card()?;
+        Some(self.model_path(package).join(musie_model::GRAPHICS_LIBRARY))
     }
 
     pub fn installed(&self, package: Package) -> bool {
@@ -261,7 +294,7 @@ impl Library {
         // O id vem do banco, então a pasta apagada é sempre a de uma música.
         let song = self.song(id)?;
         self.store().remove(&song.id)?;
-        match fs::remove_dir_all(self.song_dir(&song.id)) {
+        match insist(|| fs::remove_dir_all(self.song_dir(&song.id))) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
             _ => Ok(()),
         }
@@ -308,6 +341,7 @@ impl Library {
             model_path,
             runtime: tools.runtime.clone(),
             threads: 0,
+            graphics: self.graphics_library(),
             format: StemFormat::Library,
         };
         let Some(_working) = self.wait_turn(cancelled) else {
@@ -327,8 +361,11 @@ impl Library {
                 self.song_dir(&song.id),
                 self.song_dir(&song.id).with_extension(OLD),
             );
-            fs::rename(&current, &old)?;
-            fs::rename(&request.output_dir, &current)?;
+            if let Some(action) = self.replacing.get() {
+                action(&song.id);
+            }
+            insist(|| fs::rename(&current, &old))?;
+            insist(|| fs::rename(&request.output_dir, &current))?;
             let _ = fs::remove_dir_all(&old);
             self.store().set_model(&song.id, model.name())?;
             song.model = model.name().into();
@@ -363,6 +400,20 @@ impl Library {
     fn song_dir(&self, id: &str) -> PathBuf {
         self.root.join("songs").join(id)
     }
+}
+
+/// Repete por alguns segundos se o arquivo estiver em uso, o que no Windows impede
+/// mudar o nome ou apagar.
+fn insist<T>(action: impl Fn() -> io::Result<T>) -> io::Result<T> {
+    for _ in 0..30 {
+        match action() {
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            result => return result,
+        }
+    }
+    action()
 }
 
 /// Modelo usado nas faixas de uma música.

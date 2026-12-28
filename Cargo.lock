@@ -2364,6 +2364,7 @@ dependencies = [
  "musie-store",
  "serde",
  "serde_json",
+ "windows",
 ]
 
 [[package]]

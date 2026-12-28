@@ -1,22 +1,39 @@
 #!/usr/bin/env bash
-# Baixa o ONNX Runtime para a pasta de dados do musie (Linux x86_64).
+# Baixa o ONNX Runtime para a pasta de dados do musie (Linux e Windows x86_64).
 set -euo pipefail
 
 version=1.32.0
-sha256=bb169b7e374731730d2ae406fb39de7be4b315f413a9132efe896261c31bb503
-data=${XDG_DATA_HOME:-$HOME/.local/share}/musie
+if [[ $(uname -s) == Linux ]]; then
+  data=${XDG_DATA_HOME:-$HOME/.local/share}/musie
+  name=onnxruntime-linux-x64-$version
+  archive=$name.tgz
+  sha256=bb169b7e374731730d2ae406fb39de7be4b315f413a9132efe896261c31bb503
+  source=libonnxruntime.so.$version
+  target=libonnxruntime.so
+else
+  data=$(cygpath "$LOCALAPPDATA")/app.musie.desktop
+  name=onnxruntime-win-x64-$version
+  archive=$name.zip
+  sha256=aaa1d04fcf86bd31e84b90bc0cbde80e632bd0720dcc5d8ba05c4fe45c09d127
+  source=onnxruntime.dll
+  target=onnxruntime.dll
+fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$data/lib"
 
-if [[ ! -f $data/lib/libonnxruntime.so ]]; then
+if [[ ! -f $data/lib/$target ]]; then
   echo "Baixando o ONNX Runtime $version..."
-  name=onnxruntime-linux-x64-$version
-  curl -fL --progress-bar -o "$work/ort.tgz" \
-    "https://github.com/microsoft/onnxruntime/releases/download/v$version/$name.tgz"
-  echo "$sha256  $work/ort.tgz" | sha256sum -c --quiet
-  tar xzf "$work/ort.tgz" -C "$work"
-  cp "$work/$name/lib/libonnxruntime.so.$version" "$data/lib/libonnxruntime.so"
+  curl -fL --progress-bar -o "$work/$archive" \
+    "https://github.com/microsoft/onnxruntime/releases/download/v$version/$archive"
+  echo "$sha256  $work/$archive" | sha256sum -c --quiet
+  if [[ $archive == *.zip ]]; then
+    # O tar do Windows abre zip; o do Git Bash, não.
+    "$(cygpath "$SYSTEMROOT")/System32/tar.exe" -xf "$(cygpath -w "$work/$archive")" -C "$(cygpath -w "$work")"
+  else
+    tar xzf "$work/$archive" -C "$work"
+  fi
+  cp "$work/$name/lib/$source" "$data/lib/$target"
 fi
 
 echo "Pronto: $data"

@@ -12,6 +12,8 @@ use musie_domain::{
     WorkerEvent, WorkerRequest,
 };
 
+const SIMULATED_CARDS: &str = "VK_LOADER_DRIVERS_DISABLE";
+
 pub enum Outcome {
     Finished { stems: Vec<StemFile>, frames: u64 },
     Cancelled,
@@ -34,12 +36,17 @@ pub fn separate(
     };
 
     let output_dir = staged.output_dir.clone();
-    let event = run(
-        worker,
-        &WorkerRequest::Separate(staged),
-        cancelled,
-        &mut on_event,
-    )?;
+    let mut request_to_worker = WorkerRequest::Separate(staged.clone());
+    let mut result = run(worker, &request_to_worker, cancelled, &mut on_event);
+    // Um defeito no driver de vídeo pode derrubar o worker inteiro.
+    if result.is_err() && staged.graphics.is_some() {
+        request_to_worker = WorkerRequest::Separate(SeparationRequest {
+            graphics: None,
+            ..staged
+        });
+        result = run(worker, &request_to_worker, cancelled, &mut on_event);
+    }
+    let event = result?;
     match event {
         None => Ok(Outcome::Cancelled),
         Some(WorkerEvent::Finished { stems, frames }) => {
@@ -91,11 +98,20 @@ fn run(
     cancelled: &AtomicBool,
     on_event: &mut dyn FnMut(&WorkerEvent),
 ) -> Result<Option<WorkerEvent>> {
+    let mut command = Command::new(worker);
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit());
+    // O Vulkan do Linux oferece um processador simulando uma placa, bem mais lento.
+    if std::env::var_os(SIMULATED_CARDS).is_none() {
+        command.env(SIMULATED_CARDS, "*lvp*");
+    }
+    // Sem isto, o Windows abre uma janela de terminal para o processo.
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
     let mut process = Worker(
-        Command::new(worker)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
+        command
             .spawn()
             .with_context(|| format!("não foi possível iniciar {}", worker.display()))?,
     );

@@ -82,6 +82,7 @@ jobs:
 
       # As máquinas do GitHub não têm placa: o Direct3D e o Vulkan simulam uma.
       - name: Componente da placa de vídeo
+        if: success() || failure()
         timeout-minutes: 20
         run: |
           if [[ $RUNNER_OS == Windows ]]; then
@@ -93,7 +94,9 @@ jobs:
           export MUSIE_TEST_GRAPHICS="$data/models/webgpu-0.6.0/$card"
           cargo test --release -p musie-infer -- --ignored --nocapture
 
+      # Segue mesmo se um teste falhar, para mostrar todos os problemas de uma vez.
       - name: Instaladores
+        if: success() || failure()
         working-directory: apps/desktop
         env:
           NO_STRIP: 1
@@ -103,7 +106,7 @@ jobs:
           npx tauri build --config ${{ matrix.config }}
 
       - name: Instalar e abrir no Windows
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && (success() || failure())
         shell: pwsh
         run: tools/check-windows.ps1
 

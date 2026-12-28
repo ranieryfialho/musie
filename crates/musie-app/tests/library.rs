@@ -145,5 +145,7 @@ fn imports_once_and_exports() {
 
     library.remove(&added.id).unwrap();
     assert!(library.songs().unwrap().is_empty());
+    // O Windows não apaga o banco enquanto ele está aberto.
+    drop(library);
     std::fs::remove_dir_all(&root).unwrap();
 }

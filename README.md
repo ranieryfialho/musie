@@ -2,8 +2,6 @@
 
 # musie
 
-Created in [T3 Code](https://t3.codes).
-
 Separador de faixas para músicos, em Rust. Tudo roda no seu computador, sem servidor e sem conta.
 
 > Em desenvolvimento. Para Windows 10 ou 11 e Linux, em computadores x86_64.

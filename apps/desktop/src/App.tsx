@@ -1,17 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, type Job, type Model, type Song } from "./api";
+import { api, type Job, type Model, type ModelInfo, type Song } from "./api";
 import { message } from "./format";
-import { Library, type Setup } from "./Library";
+import { Library } from "./Library";
 import { LinkDialog } from "./LinkDialog";
 import { Player } from "./Player";
+import { Setup } from "./Setup";
 import { Sidebar } from "./Sidebar";
 
 export function App() {
   const [songs, setSongs] = useState<Song[] | null>(null);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [current, setCurrent] = useState<string | null>(null);
-  const [modelReady, setModelReady] = useState(true);
-  const [setup, setSetup] = useState<Setup>({ percent: 0, error: null });
+  const [models, setModels] = useState<ModelInfo[] | null>(null);
+  const [skipped, setSkipped] = useState(false);
   const [dropping, setDropping] = useState(false);
   const [model, setModel] = useState<Model>(() =>
     localStorage.getItem("modelo") === "scnet-xl" ? "scnet-xl" : "htdemucs",
@@ -19,6 +20,8 @@ export function App() {
   const [version, setVersion] = useState(0);
   const [link, setLink] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  const ready = !models?.some((model) => !model.optional && !model.installed);
 
   const report = useCallback((error: unknown) => setNotice(message(error)), []);
   const refresh = useCallback(() => {
@@ -52,7 +55,7 @@ export function App() {
 
   // Colar um link em qualquer ponto da biblioteca já abre a importação.
   useEffect(() => {
-    if (current || !modelReady || link !== null) return;
+    if (current || !ready || link !== null) return;
     const paste = (event: ClipboardEvent) => {
       if (event.target instanceof HTMLInputElement) return;
       const text = event.clipboardData?.getData("text").trim() ?? "";
@@ -60,26 +63,13 @@ export function App() {
     };
     window.addEventListener("paste", paste);
     return () => window.removeEventListener("paste", paste);
-  }, [current, modelReady, link]);
+  }, [current, ready, link]);
 
-  const installModel = useCallback(async () => {
-    setSetup({ percent: 0, error: null });
-    try {
-      await api.installModel();
-      setModelReady(true);
-    } catch (error) {
-      setSetup({ percent: 0, error: message(error) });
-    }
-  }, []);
-
-  // Na primeira abertura, o modelo é baixado e instalado sem perguntar nada.
-  useEffect(() => {
-    api.modelReady().then((ready) => {
-      setModelReady(ready);
-      if (!ready) void installModel();
-    }, report);
-    return api.onModelProgress((percent) => setSetup({ percent, error: null }));
-  }, [installModel, report]);
+  const checkModels = useCallback(() => api.models().then(setModels, (error) => {
+    setModels([]);
+    report(error);
+  }), [report]);
+  useEffect(() => void checkModels(), [checkModels]);
 
   const improve = async (song: Song) => {
     try {
@@ -109,20 +99,23 @@ export function App() {
     <div className="app">
       <Sidebar
         inLibrary={!current}
-        canImport={modelReady}
+        canImport={ready}
         onLibrary={() => current && close()}
         onImport={importFiles}
         onLink={() => setLink("")}
       />
       {current ? (
         <Player key={`${current}-${version}`} id={current} onBack={close} onError={report} />
+      ) : !models ? (
+        <main />
+      ) : !ready && !skipped ? (
+        <Setup models={models} onChange={checkModels} onSkip={songs?.length ? () => setSkipped(true) : undefined} />
       ) : (
         <Library
           songs={songs}
           jobs={jobs}
-          modelReady={modelReady}
-          setup={setup}
-          onInstallModel={installModel}
+          ready={ready}
+          onSetup={() => setSkipped(false)}
           onOpen={setCurrent}
           onImport={importFiles}
           onLink={() => setLink("")}

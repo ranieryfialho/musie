@@ -128,7 +128,9 @@ fn show(event: &WorkerEvent, interactive: bool) {
             format!("Separando... {}%", completed * 100 / total)
         }
         WorkerEvent::Writing => "Gravando as faixas...".to_owned(),
-        WorkerEvent::Finished { .. } | WorkerEvent::Failed { .. } => return,
+        WorkerEvent::Finished { .. }
+        | WorkerEvent::Analyzed { .. }
+        | WorkerEvent::Failed { .. } => return,
     };
     if interactive {
         eprint!("\r\x1b[K{text}");
@@ -143,7 +145,7 @@ fn model_path(data: &Path, model: Model) -> Result<PathBuf> {
     let path = data.join("models").join(format!("{}.onnx", model.name()));
     if !path.is_file() {
         eprintln!("Baixando o modelo de separação (só na primeira vez)...");
-        musie_model::install(model, &path, |_| Ok(()))?;
+        musie_model::install(musie_model::Package::Separation(model), &path, |_| Ok(()))?;
     }
     Ok(path)
 }

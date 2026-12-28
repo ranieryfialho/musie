@@ -1,4 +1,4 @@
-import type { Stem } from "./api";
+import type { Chord, Key, Quality, Stem } from "./api";
 
 export const STEM_NAMES: Record<Stem, string> = {
   vocals: "Voz",
@@ -19,3 +19,36 @@ export const signed = (value: number) => (value > 0 ? `+${value}` : String(value
 export const speedLabel = (value: number) => `${value.toFixed(2).replace(".", ",")}×`;
 export const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 export const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+const SHARPS = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+const FLATS = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"];
+const QUALITIES: Record<Quality, string> = {
+  min: "m",
+  maj: "",
+  dim: "°",
+  aug: "+",
+  min6: "m6",
+  maj6: "6",
+  min7: "m7",
+  min_maj7: "m7M",
+  maj7: "7M",
+  dominant7: "7",
+  dim7: "°7",
+  half_dim7: "m7(b5)",
+  sus2: "sus2",
+  sus4: "sus4",
+};
+
+/** Nomes das notas e dos acordes depois de mudar o tom, com sustenidos ou bemóis conforme o tom final. */
+export function naming(key: Key | null, semitones: number) {
+  const move = (note: number) => (((note + Math.round(semitones)) % 12) + 12) % 12;
+  // Um tom menor usa a mesma armadura do maior três semitons acima.
+  const signature = key ? (move(key.tonic) + (key.minor ? 3 : 0)) % 12 : 0;
+  const names = [1, 3, 5, 8, 10].includes(signature) ? FLATS : SHARPS;
+  return {
+    key: key ? names[move(key.tonic)] + (key.minor ? "m" : "") : null,
+    chord: (chord: Chord | null) => (chord ? names[move(chord.root)] + QUALITIES[chord.quality] : ""),
+  };
+}
+
+export const megabytes = (bytes: number) => `${Math.round(bytes / 1e6)} MB`;

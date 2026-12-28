@@ -3,12 +3,13 @@
 use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
-use musie_domain::Mix;
+use musie_domain::{Analysis, Mix};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 
 /// Cada item leva a biblioteca de uma versão à seguinte. Nunca altere os antigos.
-const MIGRATIONS: [&str; 2] = [
+const MIGRATIONS: [&str; 3] = [
     "CREATE TABLE songs (
         id TEXT PRIMARY KEY,
         title TEXT NOT NULL,
@@ -19,6 +20,7 @@ const MIGRATIONS: [&str; 2] = [
         created_at INTEGER NOT NULL DEFAULT (unixepoch('subsec') * 1000)
     ) STRICT",
     "ALTER TABLE songs ADD COLUMN source TEXT",
+    "ALTER TABLE songs ADD COLUMN analysis TEXT",
 ];
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -121,15 +123,30 @@ impl Store {
 
     /// Ajustes salvos, ou os padrões se não houver ou não forem mais legíveis.
     pub fn mix(&self, id: &str) -> Result<Mix> {
-        let sql = "SELECT mix FROM songs WHERE id = ?1";
+        Ok(self.json(id, "mix")?.unwrap_or_default())
+    }
+
+    /// Batidas e acordes; `None` se a música ainda não foi analisada.
+    pub fn analysis(&self, id: &str) -> Result<Option<Analysis>> {
+        self.json(id, "analysis")
+    }
+
+    fn json<T: DeserializeOwned>(&self, id: &str, column: &'static str) -> Result<Option<T>> {
+        let sql = format!("SELECT {column} FROM songs WHERE id = ?1");
         let saved: Option<String> = self
             .0
-            .query_row(sql, [id], |row| row.get(0))
+            .query_row(&sql, [id], |row| row.get(0))
             .optional()?
             .flatten();
-        Ok(saved
-            .and_then(|json| serde_json::from_str(&json).ok())
-            .unwrap_or_default())
+        Ok(saved.and_then(|json| serde_json::from_str(&json).ok()))
+    }
+
+    pub fn save_analysis(&self, id: &str, analysis: &Analysis) -> Result<()> {
+        self.0.execute(
+            "UPDATE songs SET analysis = ?2 WHERE id = ?1",
+            params![id, serde_json::to_string(analysis)?],
+        )?;
+        Ok(())
     }
 
     pub fn save_mix(&self, id: &str, mix: &Mix) -> Result<()> {
@@ -193,6 +210,14 @@ mod tests {
         store.set_model("a", "n").unwrap();
         assert_eq!(store.song("a").unwrap().unwrap().model, "n");
         assert_eq!(store.mix("a").unwrap(), mix);
+
+        assert_eq!(store.analysis("a").unwrap(), None);
+        let analysis = Analysis {
+            bpm: Some(120.0),
+            ..Analysis::default()
+        };
+        store.save_analysis("a", &analysis).unwrap();
+        assert_eq!(store.analysis("a").unwrap(), Some(analysis));
 
         store.remove("a").unwrap();
         assert_eq!(store.song("a").unwrap(), None);

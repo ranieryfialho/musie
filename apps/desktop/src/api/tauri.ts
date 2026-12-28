@@ -16,6 +16,7 @@ const on = <T>(event: string, listener: (payload: T) => void) =>
 export const tauriApi: Api = {
   songs: () => invoke("library_songs"),
   openSong: (id) => invoke("open_song", { id }),
+  analyzeSong: (id) => invoke("analyze_song", { id }),
   closeSong: () => invoke("close_song"),
   peaks: async (id) => new Uint8Array(await invoke<ArrayBuffer>("song_peaks", { id })),
   removeSong: (id) => invoke("remove_song", { id }),
@@ -33,8 +34,8 @@ export const tauriApi: Api = {
   importVideo: (id, title, artist, model) => invoke("import_video", { id, title, artist, model }),
   improveSong: (id) => invoke("improve_song", { id }),
   cancelJob: (id) => invoke("cancel_job", { id }),
-  modelReady: () => invoke("model_ready"),
-  installModel: () => invoke("install_model"),
+  models: () => invoke("models"),
+  installModels: (optional) => invoke("install_models", { optional }),
   exportSong: (id, mix, options, target) => invoke("export_song", { id, mix, options, target }),
   pickSongs: async () =>
     (await open({ multiple: true, filters: [{ name: "Áudio", extensions: AUDIO }] })) ?? [],
@@ -49,7 +50,7 @@ export const tauriApi: Api = {
   onJobs: (listener) => on("jobs", listener),
   onImported: (listener) => on("imported", listener),
   onExportProgress: (listener) => on("export-progress", listener),
-  onModelProgress: (listener) => on("model-progress", listener),
+  onModelsProgress: (listener) => on("models-progress", listener),
   onLinkToolsProgress: (listener) => on("link-tools-progress", listener),
   onDrop: (listener) =>
     until(

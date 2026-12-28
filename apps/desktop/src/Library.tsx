@@ -4,18 +4,12 @@ import type { Job, Model, Song } from "./api";
 import { Menu } from "./controls";
 import { left, time } from "./format";
 
-/** Andamento da instalação do modelo. */
-export interface Setup {
-  percent: number;
-  error: string | null;
-}
-
 interface Props {
   songs: Song[] | null;
   jobs: Job[];
-  modelReady: boolean;
-  setup: Setup;
-  onInstallModel(): void;
+  /** Todos os modelos necessários estão instalados. */
+  ready: boolean;
+  onSetup(): void;
   onOpen(id: string): void;
   onImport(): void;
   onLink(): void;
@@ -38,7 +32,7 @@ const QUALITIES: { model: Model; name: string; hint: string }[] = [
 const plain = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
 export function Library(props: Props) {
-  const { songs, jobs, modelReady } = props;
+  const { songs, jobs, ready } = props;
   const [query, setQuery] = useState("");
   const [removing, setRemoving] = useState<string | null>(null);
   const shown = songs?.filter((song) => plain(`${song.title} ${song.artist ?? ""}`).includes(plain(query)));
@@ -84,36 +78,20 @@ export function Library(props: Props) {
             ))}
           </div>
         </Menu>
-        <button type="button" className="secondary" onClick={props.onLink} disabled={!modelReady}>
+        <button type="button" className="secondary" onClick={props.onLink} disabled={!ready}>
           <Link size={16} aria-hidden /> Colar link
         </button>
-        <button type="button" className="primary" onClick={props.onImport} disabled={!modelReady}>
+        <button type="button" className="primary" onClick={props.onImport} disabled={!ready}>
           <Plus size={18} aria-hidden /> Adicionar
         </button>
       </header>
 
-      {!modelReady && (
-        <section className="setup">
-          <div>
-            <h2>{props.setup.error ? "O modelo não foi instalado" : "Preparando o musie"}</h2>
-            {props.setup.error ? (
-              <p className="error" role="alert">
-                {props.setup.error}
-              </p>
-            ) : (
-              <>
-                <p>Baixando o modelo que separa as faixas (84 MB). Isso só acontece uma vez.</p>
-                <progress value={props.setup.percent} max={100} aria-label="Baixando o modelo" />
-              </>
-            )}
-          </div>
-          {props.setup.error ? (
-            <button type="button" className="primary" onClick={props.onInstallModel}>
-              Tentar de novo
-            </button>
-          ) : (
-            <span className="muted">{props.setup.percent}%</span>
-          )}
+      {!ready && (
+        <section className="missing">
+          <p>Faltam modelos para adicionar músicas e reconhecer batidas e acordes.</p>
+          <button type="button" className="secondary" onClick={props.onSetup}>
+            Ver e baixar
+          </button>
         </section>
       )}
 
@@ -159,7 +137,7 @@ export function Library(props: Props) {
                 type="button"
                 className="icon-button"
                 title="Refazer em alta qualidade"
-                disabled={!modelReady}
+                disabled={!ready}
                 onClick={() => props.onImprove(song)}
               >
                 <Sparkles size={17} />
@@ -195,7 +173,7 @@ export function Library(props: Props) {
         ))}
       </ul>
 
-      {songs?.length === 0 && jobs.length === 0 && modelReady && (
+      {songs?.length === 0 && jobs.length === 0 && ready && (
         <div className="empty">
           <h2>Nenhuma música ainda</h2>
           <p>Arraste um arquivo, use “Adicionar” ou cole um link do YouTube ou do Spotify. A separação leva alguns minutos.</p>

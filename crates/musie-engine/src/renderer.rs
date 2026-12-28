@@ -1,10 +1,11 @@
 use std::path::PathBuf;
 
 use anyhow::{Result, ensure};
-use musie_domain::{Mix, SAMPLE_RATE, Stem};
+use musie_domain::{Beat, Mix, SAMPLE_RATE, Stem};
 use signalsmith_stretch::Stretch;
 
 use crate::limiter::{DELAY, Limiter};
+use crate::metronome::Metronome;
 use crate::source::Source;
 
 /// Emenda da repetição A–B, cerca de 6 ms.
@@ -24,6 +25,9 @@ struct Voice {
 /// threads, então o player e a exportação usam exatamente o mesmo caminho.
 pub struct Renderer {
     voices: Vec<Voice>,
+    metronome: Metronome,
+    metronome_gains: [f32; 2],
+    clicks: Vec<f32>,
     limiter: Limiter,
     mix: Mix,
     master: f32,
@@ -60,6 +64,9 @@ impl Renderer {
             input_latency: voices[0].stretch.input_latency(),
             output_latency: voices[0].stretch.output_latency(),
             voices,
+            metronome: Metronome::new(),
+            metronome_gains: [0.0; 2],
+            clicks: Vec::new(),
             limiter: Limiter::new(),
             mix: Mix::default(),
             master: 1.0,
@@ -71,6 +78,11 @@ impl Renderer {
         renderer.apply(mix);
         renderer.seek(0.0)?;
         Ok(renderer)
+    }
+
+    /// Batidas que o metrônomo segue.
+    pub fn set_beats(&mut self, beats: Vec<Beat>) {
+        self.metronome.set_beats(beats);
     }
 
     pub fn duration(&self) -> f64 {
@@ -107,6 +119,7 @@ impl Renderer {
 
     fn apply(&mut self, mix: Mix) {
         self.mix = mix.sanitized();
+        self.metronome.set_rate(self.mix.metronome.rate);
         self.region = self.mix.region.and_then(|region| {
             let start = to_frames(region.start).clamp(0, self.frames);
             let end = to_frames(region.end).clamp(0, self.frames);
@@ -139,6 +152,7 @@ impl Renderer {
         for voice in &mut self.voices {
             voice.gains = self.mix.channel_gains(voice.source.stem);
         }
+        self.metronome_gains = self.mix.metronome_gains();
         if self.stretching() {
             // Histórico anterior ao ponto, depois a antecipação que o algoritmo exige.
             let history = (self.input_latency * 2) as i64;
@@ -157,6 +171,8 @@ impl Renderer {
             let mut discarded = vec![0.0; self.output_latency * 2];
             self.produce(&mut discarded)?;
         }
+        // Um clique anterior ao ponto não pode invadir o começo.
+        self.metronome.silence();
         let mut discarded = [0.0; DELAY * 2];
         self.produce(&mut discarded)?;
         self.limiter.process(&mut discarded);
@@ -165,7 +181,12 @@ impl Renderer {
 
     /// Posição na música, em segundos, da próxima amostra gerada.
     pub fn position(&self) -> f64 {
-        let mut lag = DELAY as f64 * self.mix.speed;
+        // O limitador ainda guarda as últimas amostras.
+        self.frame(DELAY as f64 * self.mix.speed) / f64::from(SAMPLE_RATE)
+    }
+
+    /// Quadro da música que sai agora do ajuste de tempo, com mais `lag` de atraso.
+    fn frame(&self, mut lag: f64) -> f64 {
         if self.stretching() {
             lag += self.input_latency as f64 + self.output_latency as f64 * self.mix.speed;
         }
@@ -178,7 +199,7 @@ impl Renderer {
             }
             position = position.max(start as f64);
         }
-        position.clamp(0.0, self.frames as f64) / f64::from(SAMPLE_RATE)
+        position.clamp(0.0, self.frames as f64)
     }
 
     pub fn finished(&self) -> bool {
@@ -198,6 +219,14 @@ impl Renderer {
         if count == 0 {
             return Ok(());
         }
+        self.clicks.resize(count, 0.0);
+        self.metronome.render(
+            self.frame(0.0),
+            self.mix.speed,
+            self.region,
+            &mut self.clicks,
+        );
+
         let stretching = self.stretching();
         let exact = count as f64 * self.mix.speed + self.fraction;
         let needed = if stretching {
@@ -235,6 +264,21 @@ impl Renderer {
             }
             voice.gains = target;
         }
+
+        let target = self.mix.metronome_gains();
+        let step = [0, 1].map(|c| (target[c] - self.metronome_gains[c]) / count as f32);
+        for (i, (click, sum)) in self
+            .clicks
+            .iter()
+            .zip(output.as_chunks_mut::<2>().0)
+            .enumerate()
+        {
+            let master = self.master + master_step * i as f32;
+            for c in 0..2 {
+                sum[c] += click * (self.metronome_gains[c] + step[c] * i as f32) * master;
+            }
+        }
+        self.metronome_gains = target;
         self.master = self.mix.master;
         self.head = advance(self.head, needed, self.region);
         Ok(())
@@ -405,6 +449,41 @@ mod tests {
                 .map(|w| (w[2] - w[0]).abs())
                 .fold(0.0f32, f32::max);
             assert!(jump < 0.05, "salto de {jump}");
+        }
+    }
+
+    #[test]
+    fn metronome_clicks_on_the_beat_at_any_speed() {
+        let fixture = Fixture::new(vec![(Stem::Vocals, vec![0.0; 44_100 * 8])]);
+        let beats: Vec<_> = (0..8)
+            .map(|i| Beat {
+                time: f64::from(i),
+                downbeat: i == 3,
+                chord: None,
+            })
+            .collect();
+        for speed in [0.5, 0.8, 1.0, 1.25] {
+            let mut mix = Mix {
+                speed,
+                semitones: 3.0,
+                ..Mix::default()
+            };
+            if speed == 1.0 {
+                mix.semitones = 0.0;
+            }
+            let mut renderer = Renderer::open(&fixture.stems, mix.clone()).unwrap();
+            renderer.set_beats(beats.clone());
+            renderer.seek(2.5).unwrap();
+            assert_eq!(rms(&render(&mut renderer, 1.0)), 0.0, "começa mudo");
+            mix.metronome.muted = false;
+            renderer.set_mix(mix).unwrap();
+            renderer.seek(2.5).unwrap();
+            let output = render(&mut renderer, 1.0 / speed);
+            let heard = peak_time(&output) * speed + 2.5;
+            assert!((heard - 3.0).abs() < 0.003, "{speed}: clique em {heard}");
+            // Saltar para uma batida deixa ouvir o clique inteiro.
+            renderer.seek(5.0).unwrap();
+            assert!(peak_time(&render(&mut renderer, 0.4)) < 0.003);
         }
     }
 

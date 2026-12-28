@@ -1,10 +1,12 @@
+mod analysis;
 mod mix;
 
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-pub use mix::{LoopRegion, MAX_GAIN, Mix, SEMITONE_RANGE, SPEED_RANGE, Track};
+pub use analysis::{Analysis, Beat, Chord, Click, ClickRate, Key, Quality, clicks};
+pub use mix::{LoopRegion, MAX_GAIN, Metronome, Mix, SEMITONE_RANGE, SPEED_RANGE, Track};
 
 pub const SAMPLE_RATE: u32 = 44_100;
 
@@ -67,6 +69,23 @@ pub enum StemFormat {
 
 /// Pedido enviado ao worker, em uma linha JSON pelo stdin.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum WorkerRequest {
+    Separate(SeparationRequest),
+    Analyze(AnalysisRequest),
+}
+
+/// Análise de batidas e acordes da soma das faixas.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AnalysisRequest {
+    pub stems: Vec<PathBuf>,
+    pub beats_model: PathBuf,
+    pub chords_model: PathBuf,
+    pub runtime: PathBuf,
+    pub threads: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SeparationRequest {
     pub input: PathBuf,
     pub output_dir: PathBuf,
@@ -78,7 +97,7 @@ pub struct SeparationRequest {
 }
 
 /// Eventos emitidos pelo worker, um JSON por linha no stdout.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum WorkerEvent {
     Decoding,
@@ -86,6 +105,7 @@ pub enum WorkerEvent {
     Separating { completed: usize, total: usize },
     Writing,
     Finished { stems: Vec<StemFile>, frames: u64 },
+    Analyzed { analysis: Analysis },
     Failed { message: String },
 }
 

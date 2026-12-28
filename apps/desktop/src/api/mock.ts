@@ -1,4 +1,4 @@
-import { type Api, type Job, type Mix, type Song, STEMS } from "./types";
+import { type Analysis, type Api, type Job, type Mix, type ModelInfo, type Song, STEMS } from "./types";
 
 /** Dados fictícios para trabalhar na tela pelo navegador, sem o aplicativo. */
 export function createMock(): Api {
@@ -21,7 +21,25 @@ export function createMock(): Api {
     speed: 1,
     semitones: 0,
     region: null,
+    metronome: { gain: 1, pan: 0, muted: true, solo: false, rate: "normal" },
   });
+  // Fá maior a 112 BPM, começando com dois tempos soltos antes do primeiro compasso.
+  const analysis = (seconds: number): Analysis => {
+    const progression = [
+      { root: 5, quality: "maj" },
+      { root: 0, quality: "maj" },
+      { root: 2, quality: "min7" },
+      { root: 10, quality: "maj7" },
+    ] as const;
+    const interval = 60 / 112;
+    const beats = Array.from({ length: Math.floor((seconds - 1) / interval) }, (_, index) => {
+      const position = index - 2;
+      const chord = progression[Math.floor(position / 4) % 4] ?? null;
+      const passing = position % 16 === 15 ? ({ root: 10, quality: "half_dim7" } as const) : chord;
+      return { time: 0.6 + index * interval, downbeat: position >= 0 && position % 4 === 0, chord: passing };
+    });
+    return { bpm: 112, key: { tonic: 5, minor: false }, beats };
+  };
   let mix = emptyMix();
   let duration = 0;
   let playing = false;
@@ -38,6 +56,14 @@ export function createMock(): Api {
     base = to;
     since = performance.now();
   };
+  const installed = !location.search.includes("sem-modelo");
+  let models: ModelInfo[] = [
+    { name: "htdemucs", bytes: 84_141_911, installed, optional: false },
+    { name: "beats", bytes: 8_451_101, installed, optional: false },
+    { name: "chords", bytes: 12_229_576, installed, optional: false },
+    { name: "scnet-xl", bytes: 214_000_000, installed: false, optional: true },
+  ];
+  if (location.search.includes("sem-musicas")) songs = [];
   let toolsReady = false;
   const pause = (milliseconds: number) => new Promise((done) => setTimeout(done, milliseconds));
   const demoJobs: Job[] = [
@@ -53,7 +79,11 @@ export function createMock(): Api {
       duration = found.duration;
       playing = false;
       base = 0;
-      return { song: found, mix };
+      return { song: found, mix, analysis: id === "1" ? analysis(duration) : null };
+    },
+    analyzeSong: async (id) => {
+      await pause(2500);
+      return id === "3" ? { bpm: null, key: null, beats: [] } : analysis(duration);
     },
     closeSong: async () => {
       playing = false;
@@ -123,9 +153,14 @@ export function createMock(): Api {
     importVideo: async () => {},
     improveSong: async () => true,
     cancelJob: async () => {},
-    modelReady: async () => !location.search.includes("sem-modelo"),
-    installModel: async () => {
+    models: async () => models,
+    installModels: async (optional) => {
       await pause(3000);
+      if (location.search.includes("sem-internet")) {
+        models = models.map((model) => ({ ...model, installed: model.installed || model.name === "htdemucs" }));
+        throw "não foi possível baixar o modelo: sem resposta do servidor, confira a internet";
+      }
+      models = models.map((model) => ({ ...model, installed: optional || !model.optional }));
     },
     exportSong: async () => {},
     pickSongs: async () => [],
@@ -133,9 +168,9 @@ export function createMock(): Api {
     onJobs: () => () => {},
     onImported: () => () => {},
     onExportProgress: () => () => {},
-    onModelProgress: (listener) => {
-      const timer = setTimeout(() => listener(42), 100);
-      return () => clearTimeout(timer);
+    onModelsProgress: (listener) => {
+      const timer = setInterval(() => listener(42), 1000);
+      return () => clearInterval(timer);
     },
     onLinkToolsProgress: () => () => {},
     onDrop: () => () => {},

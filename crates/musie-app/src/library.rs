@@ -4,10 +4,14 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use anyhow::{Context, Result, ensure};
-use musie_domain::{Mix, Model, SAMPLE_RATE, SeparationRequest, Stem, StemFormat, WorkerEvent};
+use musie_domain::{
+    Analysis, AnalysisRequest, Mix, Model, SAMPLE_RATE, SeparationRequest, Stem, StemFormat,
+    WorkerEvent,
+};
+use musie_model::Package;
 use musie_store::{Song, Store};
 
-use crate::separation::{Outcome, separate};
+use crate::separation::{Outcome, analyze, separate};
 
 /// Faixas refeitas, à espera de substituir as atuais.
 const NEW: &str = "nova";
@@ -40,6 +44,7 @@ pub struct Library {
     root: PathBuf,
     store: Mutex<Store>,
     installing: Mutex<()>,
+    analyzing: Mutex<()>,
 }
 
 impl Library {
@@ -52,6 +57,7 @@ impl Library {
             root: root.to_owned(),
             store,
             installing: Mutex::new(()),
+            analyzing: Mutex::new(()),
         })
     }
 
@@ -59,27 +65,41 @@ impl Library {
         self.store.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub fn model_path(&self, model: Model) -> PathBuf {
+    pub fn model_path(&self, package: Package) -> PathBuf {
         self.root
             .join("models")
-            .join(format!("{}.onnx", model.name()))
+            .join(format!("{}.onnx", package.name()))
     }
 
-    /// Baixa e instala o modelo, se ainda não estiver instalado. Pedidos simultâneos
-    /// esperam o primeiro terminar. Um erro devolvido por `progress` interrompe.
-    pub fn install_model(
+    pub fn installed(&self, package: Package) -> bool {
+        self.model_path(package).is_file()
+    }
+
+    /// Baixa e instala os modelos que faltarem, um por vez. Os que terminarem ficam,
+    /// mesmo se um seguinte falhar. Pedidos simultâneos esperam o primeiro terminar.
+    /// Um erro devolvido por `progress` interrompe.
+    pub fn install(
         &self,
-        model: Model,
-        progress: impl FnMut(f64) -> Result<()>,
+        packages: &[Package],
+        mut progress: impl FnMut(f64) -> Result<()>,
     ) -> Result<()> {
         let _installing = self
             .installing
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if self.model_path(model).is_file() {
-            return Ok(());
+        let missing: Vec<_> = packages
+            .iter()
+            .filter(|package| !self.installed(**package))
+            .collect();
+        let total: u64 = missing.iter().map(|package| package.bytes()).sum();
+        let mut done = 0;
+        for package in missing {
+            musie_model::install(*package, &self.model_path(*package), |share| {
+                progress((done as f64 + share * package.bytes() as f64) / total as f64)
+            })?;
+            done += package.bytes();
         }
-        musie_model::install(model, &self.model_path(model), progress)
+        Ok(())
     }
 
     pub fn songs(&self) -> Result<Vec<Song>> {
@@ -112,6 +132,45 @@ impl Library {
 
     pub fn save_mix(&self, id: &str, mix: &Mix) -> Result<()> {
         self.store().save_mix(id, mix)
+    }
+
+    /// Batidas e acordes; `None` se a música ainda não foi analisada.
+    pub fn analysis(&self, id: &str) -> Result<Option<Analysis>> {
+        self.store().analysis(id)
+    }
+
+    /// Reconhece batidas e acordes, uma única vez por música. Pedidos simultâneos
+    /// esperam. Devolve `None` se for cancelado.
+    pub fn analyze(
+        &self,
+        id: &str,
+        tools: &Tools,
+        cancelled: &AtomicBool,
+    ) -> Result<Option<Analysis>> {
+        let _analyzing = self
+            .analyzing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(analysis) = self.analysis(id)? {
+            return Ok(Some(analysis));
+        }
+        let stems = self.stems(&self.song(id)?.id);
+        ensure!(
+            self.installed(Package::Beats) && self.installed(Package::Chords),
+            "os modelos de batidas e acordes ainda não foram instalados"
+        );
+        let request = AnalysisRequest {
+            stems: stems.into_iter().map(|(_, path)| path).collect(),
+            beats_model: self.model_path(Package::Beats),
+            chords_model: self.model_path(Package::Chords),
+            runtime: tools.runtime.clone(),
+            threads: 0,
+        };
+        let analysis = analyze(&tools.worker, request, cancelled)?;
+        if let Some(analysis) = &analysis {
+            self.store().save_analysis(id, analysis)?;
+        }
+        Ok(analysis)
     }
 
     pub fn stems(&self, id: &str) -> Vec<(Stem, PathBuf)> {
@@ -151,7 +210,7 @@ impl Library {
         cancelled: &AtomicBool,
         on_event: impl FnMut(&WorkerEvent),
     ) -> Result<Imported> {
-        let model_path = self.model_path(model);
+        let model_path = self.model_path(Package::Separation(model));
         ensure!(
             model_path.is_file(),
             "o modelo de separação ainda não foi instalado"

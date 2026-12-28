@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+musie-analysis.workspace = true
 musie-audio.workspace = true
 musie-domain.workspace = true
 musie-infer.workspace = true

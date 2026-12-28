@@ -6,7 +6,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use mp3lame_encoder::{
     Bitrate, Builder, FlushNoGap, InterleavedPcm, Quality, max_required_buffer_size,
 };
-use musie_domain::{Mix, SAMPLE_RATE, Stem, Track};
+use musie_domain::{Beat, Metronome, Mix, SAMPLE_RATE, Stem, Track};
 use musie_engine::Renderer;
 use serde::Deserialize;
 
@@ -24,6 +24,7 @@ pub struct ExportOptions {
 /// destino quando está completo.
 pub fn export(
     stems: &[(Stem, PathBuf)],
+    beats: Vec<Beat>,
     mix: &Mix,
     options: &ExportOptions,
     target: &Path,
@@ -34,6 +35,7 @@ pub fn export(
             tracks: vec![Track::new(stem)],
             master: 1.0,
             region: None,
+            metronome: Metronome::default(),
             speed: if options.apply_changes {
                 mix.speed
             } else {
@@ -57,6 +59,7 @@ pub fn export(
         .cloned()
         .collect();
     let mut renderer = Renderer::open(&selected, mix)?;
+    renderer.set_beats(beats);
 
     let extension = target
         .extension()

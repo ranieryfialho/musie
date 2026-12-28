@@ -13,15 +13,33 @@ import {
   Rewind,
   Volume2,
 } from "lucide-react";
-import { type CSSProperties, type PointerEvent, useCallback, useEffect, useRef, useState } from "react";
-import { type Mix, type Region, type Song, type Stem, STEMS, type Track, api } from "./api";
+import { type CSSProperties, type PointerEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type Analysis,
+  type ClickRate,
+  type Metronome,
+  type Mix,
+  type Region,
+  type Song,
+  type Stem,
+  STEMS,
+  type Track,
+  api,
+} from "./api";
+import { Chords } from "./Chords";
 import { Menu, PanKnob, Slider, StepPanel } from "./controls";
 import { ExportDialog } from "./ExportDialog";
-import { STEM_NAMES, clamp, signed, speedLabel, time } from "./format";
+import { STEM_NAMES, clamp, message, naming, signed, speedLabel, time } from "./format";
 import { Waveform } from "./Waveform";
 
 const SKIP = 5;
 const MIN_REGION = 0.5;
+const RATES: [ClickRate, string][] = [
+  ["half", "0,5×"],
+  ["normal", "1×"],
+  ["double", "2×"],
+];
+const SILENT_METRONOME: Metronome = { gain: 1, pan: 0, muted: true, solo: false, rate: "normal" };
 
 interface Props {
   id: string;
@@ -33,6 +51,9 @@ export function Player({ id, onBack, onError }: Props) {
   const [song, setSong] = useState<Song | null>(null);
   const [mix, setMix] = useState<Mix | null>(null);
   const [peaks, setPeaks] = useState<Uint8Array | null>(null);
+  const [analysis, setAnalysis] = useState<Analysis | null>(null);
+  const [analysisError, setAnalysisError] = useState<string | null>(null);
+  const [showChords, setShowChords] = useState(() => localStorage.getItem("acordes") === "sim");
   const [playing, setPlaying] = useState(false);
   const [exporting, setExporting] = useState<Stem | "mix" | null>(null);
 
@@ -44,6 +65,11 @@ export function Player({ id, onBack, onError }: Props) {
         setSong(opened.song);
         setMix(opened.mix);
         setPeaks(data);
+        if (opened.analysis) return setAnalysis(opened.analysis);
+        api.analyzeSong(id).then(
+          (result) => active && setAnalysis(result),
+          (error) => active && setAnalysisError(message(error)),
+        );
       },
       (error) => {
         if (!active) return;
@@ -97,8 +123,10 @@ export function Player({ id, onBack, onError }: Props) {
   const clock = useRef<HTMLSpanElement>(null);
   const progress = useRef<HTMLInputElement>(null);
   const position = useRef(0);
+  const followChords = useRef<((seconds: number) => void) | null>(null);
   const show = useCallback((seconds: number, duration: number) => {
     position.current = seconds;
+    followChords.current?.(seconds);
     timeline.current?.style.setProperty("--played", String(duration ? seconds / duration : 0));
     if (progress.current) {
       progress.current.value = String(seconds);
@@ -164,6 +192,11 @@ export function Player({ id, onBack, onError }: Props) {
     return () => window.removeEventListener("keydown", keys);
   }, [toggle, seek]);
 
+  useEffect(() => localStorage.setItem("acordes", showChords ? "sim" : "não"), [showChords]);
+  const semitones = mix?.semitones ?? 0;
+  const names = useMemo(() => naming(analysis?.key ?? null, semitones), [analysis, semitones]);
+  const chords = useMemo(() => analysis?.beats.map((beat) => names.chord(beat.chord)) ?? [], [analysis, names]);
+
   if (!song || !mix || !peaks) return <main className="player loading">Abrindo a música…</main>;
 
   const setTrack = (stem: Stem, values: Partial<Track>) =>
@@ -172,8 +205,18 @@ export function Player({ id, onBack, onError }: Props) {
       tracks: current.tracks.map((track) => (track.stem === stem ? { ...track, ...values } : track)),
     }));
   const setRegion = (region: Region | null) => change((current) => ({ ...current, region }));
-  const setSpeed = (speed: number) =>
-    change((current) => ({ ...current, speed: clamp(Math.round(speed * 100) / 100, 0.5, 1.5) }));
+  const setMetronome = (values: Partial<Metronome>) =>
+    change((current) => ({ ...current, metronome: { ...current.metronome, ...values } }));
+  const setSpeed = (speed: number) => change((current) => ({ ...current, speed: clamp(speed, 0.5, 1.5) }));
+  const bpm = analysis?.bpm ?? null;
+  const currentBpm = bpm && Math.round(bpm * mix.speed);
+  /** Anda 1 BPM ou, sem o andamento, 0,05×. */
+  const stepSpeed = (direction: number) => {
+    if (!bpm || !currentBpm) return setSpeed(Math.round((mix.speed + direction * 0.05) * 100) / 100);
+    const speed = (currentBpm + direction) / bpm;
+    // De volta ao andamento original, toca sem nenhum processamento.
+    setSpeed(Math.abs(speed - 1) * bpm < 0.5 ? 1 : speed);
+  };
   const setTone = (semitones: number) =>
     change((current) => ({ ...current, semitones: clamp(semitones, -12, 12) }));
   const toggleRegion = () => {
@@ -182,17 +225,23 @@ export function Player({ id, onBack, onError }: Props) {
     setRegion({ start, end: Math.min(duration, start + 8) });
   };
 
-  const anySolo = mix.tracks.some((track) => track.solo);
+  const anySolo = mix.metronome.solo || mix.tracks.some((track) => track.solo);
   const slice = peaks.length / STEMS.length;
 
-  const mixerChanged = mix.tracks.some(
-    (track) => track.gain !== 1 || track.pan !== 0 || track.muted || track.solo,
-  );
+  const mixerChanged =
+    mix.tracks.some((track) => track.gain !== 1 || track.pan !== 0 || track.muted || track.solo) ||
+    mix.metronome.gain !== 1 ||
+    mix.metronome.pan !== 0 ||
+    !mix.metronome.muted ||
+    mix.metronome.solo;
   const resetMixer = () =>
     change((current) => ({
       ...current,
       tracks: current.tracks.map((track) => ({ ...track, gain: 1, pan: 0, muted: false, solo: false })),
+      metronome: { ...SILENT_METRONOME, rate: current.metronome.rate },
     }));
+  const beats = analysis?.beats ?? [];
+  const hasBeats = beats.length > 1;
 
   return (
     <main className="player">
@@ -225,35 +274,39 @@ export function Player({ id, onBack, onError }: Props) {
           changed={mix.speed !== 1}
           label={
             <>
-              <Gauge size={18} aria-hidden /> {speedLabel(mix.speed)}
+              <Gauge size={18} aria-hidden /> {currentBpm ? `${currentBpm} BPM` : speedLabel(mix.speed)}
             </>
           }
         >
           <StepPanel
             title="Velocidade"
-            hint="O tom não muda"
+            hint={bpm ? `${speedLabel(mix.speed)} · original ${Math.round(bpm)} BPM` : "O tom não muda"}
             name="velocidade"
-            value={speedLabel(mix.speed)}
+            value={currentBpm ? `${currentBpm} BPM` : speedLabel(mix.speed)}
             changed={mix.speed !== 1}
-            onLess={() => setSpeed(mix.speed - 0.05)}
-            onMore={() => setSpeed(mix.speed + 0.05)}
+            onLess={() => stepSpeed(-1)}
+            onMore={() => stepSpeed(1)}
             onReset={() => setSpeed(1)}
-          />
+          >
+            <div className="step-slider">
+              <Slider label="Velocidade" value={mix.speed} min={0.5} max={1.5} reset={1} onChange={setSpeed} />
+            </div>
+          </StepPanel>
         </Menu>
         <Menu
           title="Tom"
           changed={mix.semitones !== 0}
           label={
             <>
-              <Music2 size={17} aria-hidden /> {signed(mix.semitones)}
+              <Music2 size={17} aria-hidden /> {names.key ?? signed(mix.semitones)}
             </>
           }
         >
           <StepPanel
             title="Tom da música"
-            hint="Em semitons, sem mudar a bateria"
+            hint={names.key ? `${signed(mix.semitones)} semitons · original ${naming(analysis?.key ?? null, 0).key}` : "Em semitons, sem mudar a bateria"}
             name="tom"
-            value={signed(mix.semitones)}
+            value={names.key ?? signed(mix.semitones)}
             changed={mix.semitones !== 0}
             onLess={() => setTone(mix.semitones - 1)}
             onMore={() => setTone(mix.semitones + 1)}
@@ -278,48 +331,54 @@ export function Player({ id, onBack, onError }: Props) {
               style={{ "--stem": `var(--lane-${order + 1})`, "--row": order + 2 } as CSSProperties}
               aria-label={name}
             >
-              <div className="controls">
-                <div className="track-name">
-                  <button
-                    type="button"
-                    className="toggle mute"
-                    aria-pressed={track.muted}
-                    title="Mudo"
-                    onClick={() => setTrack(track.stem, { muted: !track.muted })}
-                  >
-                    M
-                  </button>
-                  <button
-                    type="button"
-                    className="toggle solo"
-                    aria-pressed={track.solo}
-                    title="Solo"
-                    onClick={() => setTrack(track.stem, { solo: !track.solo })}
-                  >
-                    S
-                  </button>
-                  <strong>{name}</strong>
-                </div>
-                <Slider
-                  label={`Volume de ${name.toLowerCase()}`}
-                  value={track.gain}
-                  min={0}
-                  max={2}
-                  reset={1}
-                  onChange={(gain) => setTrack(track.stem, { gain })}
-                />
-                <PanKnob
-                  label={`Lado de ${name.toLowerCase()}`}
-                  value={track.pan}
-                  onChange={(pan) => setTrack(track.stem, { pan })}
-                />
-              </div>
+              <Strip name={name} track={track} onChange={(values) => setTrack(track.stem, values)} />
               <Lane duration={duration} onSeek={seek}>
                 <Waveform peaks={peaks.subarray(index * slice, (index + 1) * slice)} />
               </Lane>
             </section>
           );
         })}
+        <section
+          className={`track ${mix.metronome.muted || (anySolo && !mix.metronome.solo) ? "silent" : ""}`}
+          style={{ "--stem": "#a9a9a9", "--row": STEMS.length + 2 } as CSSProperties}
+          aria-label="Metrônomo"
+        >
+          <Strip name="Metrônomo" track={mix.metronome} onChange={setMetronome} />
+          <Lane duration={duration} onSeek={seek}>
+            {hasBeats ? (
+              <>
+                <svg className="beats" viewBox={`0 0 ${duration} 1`} preserveAspectRatio="none" aria-hidden>
+                  <path d={beats.map((beat) => (beat.downbeat ? `M${beat.time} .2V.8` : `M${beat.time} .38V.62`)).join("")} />
+                </svg>
+                <div
+                  className="rates"
+                  role="group"
+                  aria-label="Cliques por batida"
+                  onPointerDown={(event) => event.stopPropagation()}
+                >
+                  {RATES.map(([rate, label]) => (
+                    <button
+                      key={rate}
+                      type="button"
+                      aria-pressed={mix.metronome.rate === rate}
+                      onClick={() => setMetronome({ rate })}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <p className="lane-note" role="status">
+                {analysisError
+                  ? `Não foi possível reconhecer as batidas: ${analysisError}`
+                  : analysis
+                    ? "Nenhuma batida regular nesta música"
+                    : "Reconhecendo batidas e acordes…"}
+              </p>
+            )}
+          </Lane>
+        </section>
         <button
           type="button"
           className="text-button reset-mixer"
@@ -346,6 +405,10 @@ export function Player({ id, onBack, onError }: Props) {
           <div className="playhead" />
         </div>
       </div>
+
+      {showChords && hasBeats && (
+        <Chords beats={beats} names={chords} follow={followChords} position={position} onSeek={seek} />
+      )}
 
       <footer className="transport">
         <div className="transport-center">
@@ -416,7 +479,14 @@ export function Player({ id, onBack, onError }: Props) {
           <button type="button" className="pill" disabled title="Ainda não disponível">
             <MessageSquareQuote size={17} aria-hidden /> Letra
           </button>
-          <button type="button" className="pill" disabled title="Ainda não disponível">
+          <button
+            type="button"
+            className={`pill ${showChords && hasBeats ? "changed" : ""}`}
+            disabled={!hasBeats}
+            aria-pressed={showChords && hasBeats}
+            title={hasBeats ? "Mostrar os acordes" : analysis ? "Acordes não reconhecidos" : "Reconhecendo os acordes"}
+            onClick={() => setShowChords(!showChords)}
+          >
             <KeyboardMusic size={18} aria-hidden /> Acordes
           </button>
         </div>
@@ -431,6 +501,46 @@ export function Player({ id, onBack, onError }: Props) {
         />
       )}
     </main>
+  );
+}
+
+type Levels = Pick<Track, "gain" | "pan" | "muted" | "solo">;
+
+/** Mudo, solo, volume e lado de uma faixa. */
+function Strip({ name, track, onChange }: { name: string; track: Levels; onChange(values: Partial<Levels>): void }) {
+  return (
+    <div className="controls">
+      <div className="track-name">
+        <button
+          type="button"
+          className="toggle mute"
+          aria-pressed={track.muted}
+          title="Mudo"
+          onClick={() => onChange({ muted: !track.muted })}
+        >
+          M
+        </button>
+        <button
+          type="button"
+          className="toggle solo"
+          aria-pressed={track.solo}
+          title="Solo"
+          onClick={() => onChange({ solo: !track.solo })}
+        >
+          S
+        </button>
+        <strong>{name}</strong>
+      </div>
+      <Slider
+        label={`Volume de ${name.toLowerCase()}`}
+        value={track.gain}
+        min={0}
+        max={2}
+        reset={1}
+        onChange={(gain) => onChange({ gain })}
+      />
+      <PanKnob label={`Lado de ${name.toLowerCase()}`} value={track.pan} onChange={(pan) => onChange({ pan })} />
+    </div>
   );
 }
 

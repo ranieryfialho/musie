@@ -2338,6 +2338,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "musie-analysis"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "musie-domain",
+ "ort",
+ "realfft",
+]
+
+[[package]]
 name = "musie-app"
 version = "0.1.0"
 dependencies = [
@@ -2385,6 +2395,7 @@ dependencies = [
  "musie-domain",
  "musie-engine",
  "musie-import",
+ "musie-model",
  "musie-store",
  "serde",
  "tauri",
@@ -2398,6 +2409,7 @@ name = "musie-domain"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2478,6 +2490,7 @@ name = "musie-worker"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "musie-analysis",
  "musie-audio",
  "musie-domain",
  "musie-infer",

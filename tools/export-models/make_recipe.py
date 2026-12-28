@@ -4,6 +4,8 @@ Uso: make_recipe.py <modelo.onnx> <pesos baixados> <endereço dos pesos> <receit
 
 htdemucs: https://dl.fbaipublicfiles.com/demucs/hybrid_transformer/955717e8-8726e21a.th
 scnet-xl: https://github.com/ZFTurbo/Music-Source-Separation-Training/releases/download/v1.0.15/model_scnet_ep_36_sdr_10.0891.ckpt
+beats:    https://cloud.cp.jku.at/public.php/dav/files/7ik4RrBKTS273gp/small0.ckpt
+chords:   https://raw.githubusercontent.com/jayg996/BTC-ISMIR19/2682317be668032e6e4b269ded36adaa2ad57df0/test/btc_model_large_voca.pt
 """
 
 import hashlib
@@ -25,12 +27,8 @@ def locate(model, data, position):
     return position
 
 
-def main():
-    source, weights, url, target = sys.argv[1:5]
-    model = open(source, "rb").read()
-    weights = open(weights, "rb").read()
-    digest = hashlib.sha256(weights).hexdigest()
-
+def by_name(weights):
+    """Tensores de um arquivo compactado, achados pelo nome."""
     exact, by_size = {}, {}
     archive = zipfile.ZipFile(io.BytesIO(weights))
     # O htdemucs é publicado em meia precisão; o SCNet, em precisão simples.
@@ -51,6 +49,38 @@ def main():
                 if np.array_equal(values, original):
                     return {"transposed": [name, rows, columns]}
         return None
+
+    return half, find
+
+
+def by_position(weights):
+    """Tensores em precisão simples, achados pela posição no arquivo sem compressão."""
+
+    def find(tensor):
+        if tensor.data_type != onnx.TensorProto.FLOAT:
+            return None
+        if (start := weights.find(tensor.raw_data)) >= 0:
+            return {"slice": [start, len(tensor.raw_data)]}
+        if len(tensor.dims) == 2:
+            columns, rows = tensor.dims
+            original = np.frombuffer(tensor.raw_data, "<f4").reshape(columns, rows).T.tobytes()
+            if (start := weights.find(original)) >= 0:
+                return {"transposed_slice": [start, rows, columns]}
+        return None
+
+    return find
+
+
+def main():
+    source, weights, url, target = sys.argv[1:5]
+    model = open(source, "rb").read()
+    weights = open(weights, "rb").read()
+    digest = hashlib.sha256(weights).hexdigest()
+
+    try:
+        half, find = by_name(weights)
+    except zipfile.BadZipFile:
+        half, find = False, by_position(weights)
 
     parts, graph, position = [], b"", 0
     for tensor in onnx.load_from_string(model).graph.initializer:

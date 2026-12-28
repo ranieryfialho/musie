@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use musie_domain::{Mix, SAMPLE_RATE, Stem};
+use musie_domain::{Beat, Mix, SAMPLE_RATE, Stem};
 use rtrb::{Producer, RingBuffer};
 use rubato::audioadapter_buffers::direct::InterleavedSlice;
 use rubato::{Fft, FixedSync, Resampler};
@@ -37,6 +37,7 @@ enum Message {
     Pause,
     Seek(f64),
     SetMix(Mix),
+    SetBeats(Vec<Beat>),
 }
 
 /// Relaciona os quadros enviados à placa com a posição na música.
@@ -127,6 +128,11 @@ impl Player {
 
     pub fn set_mix(&self, mix: Mix) {
         self.send(Message::SetMix(mix));
+    }
+
+    /// Batidas da música aberta, para o metrônomo.
+    pub fn set_beats(&self, beats: Vec<Beat>) {
+        self.send(Message::SetBeats(beats));
     }
 
     pub fn state(&self) -> PlayerState {
@@ -260,6 +266,11 @@ impl Engine {
                 }
             }
             Message::SetMix(mix) => self.set_mix(mix)?,
+            Message::SetBeats(beats) => {
+                if let Some(renderer) = &mut self.renderer {
+                    renderer.set_beats(beats);
+                }
+            }
             Message::Play => {}
         }
         Ok(())

@@ -7,7 +7,9 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use musie_domain::{SeparationRequest, StemFile, WorkerEvent};
+use musie_domain::{
+    Analysis, AnalysisRequest, SeparationRequest, StemFile, WorkerEvent, WorkerRequest,
+};
 
 pub enum Outcome {
     Finished { stems: Vec<StemFile>, frames: u64 },
@@ -30,6 +32,44 @@ pub fn separate(
         ..request.clone()
     };
 
+    let output_dir = staged.output_dir.clone();
+    let event = run(
+        worker,
+        &WorkerRequest::Separate(staged),
+        cancelled,
+        &mut on_event,
+    )?;
+    match event {
+        None => Ok(Outcome::Cancelled),
+        Some(WorkerEvent::Finished { stems, frames }) => {
+            let stems = publish(stems, &output_dir, &request.output_dir)?;
+            Ok(Outcome::Finished { stems, frames })
+        }
+        Some(_) => bail!("resposta inesperada do worker"),
+    }
+}
+
+/// Reconhece batidas e acordes em um processo próprio. `None` se for cancelado.
+pub fn analyze(
+    worker: &Path,
+    request: AnalysisRequest,
+    cancelled: &AtomicBool,
+) -> Result<Option<Analysis>> {
+    let request = WorkerRequest::Analyze(request);
+    match run(worker, &request, cancelled, &mut |_| {})? {
+        None => Ok(None),
+        Some(WorkerEvent::Analyzed { analysis }) => Ok(Some(analysis)),
+        Some(_) => bail!("resposta inesperada do worker"),
+    }
+}
+
+/// Executa o pedido e devolve o último evento, ou `None` se for cancelado.
+fn run(
+    worker: &Path,
+    request: &WorkerRequest,
+    cancelled: &AtomicBool,
+    on_event: &mut dyn FnMut(&WorkerEvent),
+) -> Result<Option<WorkerEvent>> {
     let mut process = Worker(
         Command::new(worker)
             .stdin(Stdio::piped())
@@ -39,7 +79,7 @@ pub fn separate(
             .with_context(|| format!("não foi possível iniciar {}", worker.display()))?,
     );
     let mut stdin = process.0.stdin.take().context("worker sem stdin")?;
-    writeln!(stdin, "{}", serde_json::to_string(&staged)?)?;
+    writeln!(stdin, "{}", serde_json::to_string(request)?)?;
 
     let stdout = process.0.stdout.take().context("worker sem stdout")?;
     let (sender, events) = mpsc::channel();
@@ -53,7 +93,7 @@ pub fn separate(
 
     loop {
         if cancelled.load(Ordering::Relaxed) {
-            return Ok(Outcome::Cancelled);
+            return Ok(None);
         }
         let line = match events.recv_timeout(Duration::from_millis(100)) {
             Ok(line) => line,
@@ -63,19 +103,18 @@ pub fn separate(
                 let status = process.0.wait()?;
                 std::thread::sleep(Duration::from_millis(50));
                 if cancelled.load(Ordering::Relaxed) {
-                    return Ok(Outcome::Cancelled);
+                    return Ok(None);
                 }
-                bail!("a separação parou de forma inesperada ({status}); pode ter faltado memória");
+                bail!(
+                    "o processamento parou de forma inesperada ({status}); pode ter faltado memória"
+                );
             }
         };
         let event: WorkerEvent =
             serde_json::from_str(&line).context("resposta inválida do worker")?;
         on_event(&event);
         match event {
-            WorkerEvent::Finished { stems, frames } => {
-                let stems = publish(stems, &staged.output_dir, &request.output_dir)?;
-                return Ok(Outcome::Finished { stems, frames });
-            }
+            WorkerEvent::Finished { .. } | WorkerEvent::Analyzed { .. } => return Ok(Some(event)),
             WorkerEvent::Failed { message } => bail!(message),
             _ => {}
         }

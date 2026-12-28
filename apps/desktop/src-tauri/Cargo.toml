@@ -16,6 +16,7 @@ anyhow.workspace = true
 musie-app.workspace = true
 musie-domain.workspace = true
 musie-import.workspace = true
+musie-model.workspace = true
 musie-engine.workspace = true
 musie-store.workspace = true
 serde.workspace = true

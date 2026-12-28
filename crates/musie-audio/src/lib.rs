@@ -140,7 +140,8 @@ fn push_stereo(interleaved: &[f32], count: usize, output: &mut [Vec<f32>; 2]) {
     }
 }
 
-fn resample(audio: Stereo, sample_rate: u32) -> Result<Stereo> {
+/// Converte a taxa de amostragem.
+pub fn resample(audio: Stereo, sample_rate: u32) -> Result<Stereo> {
     if audio.sample_rate == sample_rate {
         return Ok(audio);
     }

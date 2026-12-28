@@ -2,6 +2,7 @@
 
 mod feed;
 mod limiter;
+mod metronome;
 mod output;
 mod player;
 mod renderer;

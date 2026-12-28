@@ -3,14 +3,16 @@
 mod jobs;
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::Context;
 use jobs::{Input, Job, Jobs};
 use musie_app::{ExportOptions, Library, Tools};
-use musie_domain::{Mix, Model};
+use musie_domain::{Analysis, Mix, Model};
 use musie_engine::{Player, PlayerState};
 use musie_import::{Link, Resolution, Toolbox, resolve};
+use musie_model::Package;
 use musie_store::Song;
 use serde::Serialize;
 use tauri::ipc::Response;
@@ -21,6 +23,9 @@ struct App {
     player: Player,
     jobs: Jobs,
     links: Arc<Toolbox>,
+    tools: Tools,
+    /// Música aberta no player.
+    current: Mutex<Option<String>>,
 }
 
 /// Erro em texto, pronto para ser mostrado na interface.
@@ -34,6 +39,8 @@ fn text(error: anyhow::Error) -> String {
 struct OpenedSong {
     song: Song,
     mix: Mix,
+    /// Ausente enquanto a música não for analisada.
+    analysis: Option<Analysis>,
 }
 
 #[tauri::command(async)]
@@ -46,14 +53,42 @@ fn open_song(app: State<'_, App>, id: String) -> Answer<OpenedSong> {
     let open = || {
         let song = app.library.song(&id)?;
         let mix = app.library.mix(&id)?;
+        let analysis = app.library.analysis(&id)?;
+        let mut current = app.current.lock().unwrap_or_else(PoisonError::into_inner);
         app.player.open(&app.library.stems(&id), mix.clone())?;
-        Ok(OpenedSong { song, mix })
+        if let Some(analysis) = &analysis {
+            app.player.set_beats(analysis.beats.clone());
+        }
+        *current = Some(id);
+        Ok(OpenedSong {
+            song,
+            mix,
+            analysis,
+        })
     };
     open().map_err(text)
 }
 
+/// Reconhece batidas e acordes de uma música que ainda não passou por isso.
+#[tauri::command(async)]
+fn analyze_song(app: State<'_, App>, id: String) -> Answer<Analysis> {
+    let analysis = app
+        .library
+        .analyze(&id, &app.tools, &AtomicBool::new(false))
+        .map_err(text)?
+        .unwrap_or_default();
+    // O usuário pode ter aberto outra música enquanto isso.
+    let current = app.current.lock().unwrap_or_else(PoisonError::into_inner);
+    if current.as_ref() == Some(&id) {
+        app.player.set_beats(analysis.beats.clone());
+    }
+    Ok(analysis)
+}
+
 #[tauri::command(async)]
 fn close_song(app: State<'_, App>) {
+    let mut current = app.current.lock().unwrap_or_else(PoisonError::into_inner);
+    *current = None;
     app.player.close();
 }
 
@@ -164,16 +199,37 @@ fn cancel_job(app: State<'_, App>, id: u64) {
     app.jobs.cancel(id);
 }
 
-#[tauri::command(async)]
-fn model_ready(app: State<'_, App>) -> bool {
-    app.library.model_path(Model::Htdemucs).is_file()
+#[derive(Serialize)]
+struct ModelInfo {
+    name: &'static str,
+    bytes: u64,
+    installed: bool,
+    optional: bool,
 }
 
 #[tauri::command(async)]
-fn install_model(handle: AppHandle, app: State<'_, App>) -> Answer<()> {
-    let mut progress = percent(&handle, "model-progress");
+fn models(app: State<'_, App>) -> Vec<ModelInfo> {
+    let info = |package: Package, optional| ModelInfo {
+        name: package.name(),
+        bytes: package.bytes(),
+        installed: app.library.installed(package),
+        optional,
+    };
+    let essential = Package::ESSENTIAL.map(|package| info(package, false));
+    let optional = Package::OPTIONAL.map(|package| info(package, true));
+    essential.into_iter().chain(optional).collect()
+}
+
+/// Instala os modelos necessários que faltarem e, se pedido, também os opcionais.
+#[tauri::command(async)]
+fn install_models(handle: AppHandle, app: State<'_, App>, optional: bool) -> Answer<()> {
+    let mut packages = Package::ESSENTIAL.to_vec();
+    if optional {
+        packages.extend(Package::OPTIONAL);
+    }
+    let mut progress = percent(&handle, "models-progress");
     app.library
-        .install_model(Model::Htdemucs, |done| {
+        .install(&packages, |done| {
             progress(done);
             Ok(())
         })
@@ -201,8 +257,10 @@ fn export_song(
     options: ExportOptions,
     target: PathBuf,
 ) -> Answer<()> {
+    let analysis = app.library.analysis(&id).map_err(text)?;
     musie_app::export(
         &app.library.stems(&id),
+        analysis.unwrap_or_default().beats,
         &mix,
         &options,
         &target,
@@ -223,12 +281,19 @@ fn setup(app: &AppHandle) -> anyhow::Result<App> {
         runtime: runtime_path(app, &root),
     };
     let links = Arc::new(Toolbox::new(library.link_tools_dir()));
-    let jobs = Jobs::start(app.clone(), Arc::clone(&library), tools, Arc::clone(&links));
+    let jobs = Jobs::start(
+        app.clone(),
+        Arc::clone(&library),
+        tools.clone(),
+        Arc::clone(&links),
+    );
     Ok(App {
         library,
         player: Player::spawn(),
         jobs,
         links,
+        tools,
+        current: Mutex::default(),
     })
 }
 
@@ -255,6 +320,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             library_songs,
             open_song,
+            analyze_song,
             close_song,
             song_peaks,
             remove_song,
@@ -272,8 +338,8 @@ fn main() {
             import_video,
             improve_song,
             cancel_job,
-            model_ready,
-            install_model,
+            models,
+            install_models,
             export_song,
         ])
         .build(tauri::generate_context!())

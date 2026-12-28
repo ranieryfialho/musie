@@ -7,6 +7,7 @@ use std::sync::atomic::AtomicBool;
 
 use musie_app::{ExportOptions, Imported, Library, Tools, export};
 use musie_domain::{Mix, Model, Stem};
+use musie_model::Package;
 
 #[test]
 #[ignore = "usa o modelo real"]
@@ -16,11 +17,10 @@ fn imports_once_and_exports() {
     let root = std::env::temp_dir().join(format!("musie-library-{}", std::process::id()));
     let library = Library::open(&root).unwrap();
     std::fs::create_dir_all(root.join("models")).unwrap();
-    std::fs::copy(
-        data.join("models/htdemucs.onnx"),
-        library.model_path(Model::Htdemucs),
-    )
-    .unwrap();
+    for package in Package::ESSENTIAL {
+        let installed = data.join(format!("models/{}.onnx", package.name()));
+        std::fs::copy(installed, library.model_path(package)).unwrap();
+    }
     let tools = Tools {
         worker: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/release/musie-worker"),
         runtime: data.join("lib/libonnxruntime.so"),
@@ -55,6 +55,15 @@ fn imports_once_and_exports() {
     let peaks = library.peaks(&added.id).unwrap();
     assert!((peaks.len() as f64 / 4.0 / 50.0 - added.duration).abs() < 0.05);
 
+    assert_eq!(library.analysis(&added.id).unwrap(), None);
+    let analysis = library
+        .analyze(&added.id, &tools, &running)
+        .unwrap()
+        .unwrap();
+    println!("{:?} {:?}", analysis.bpm, analysis.key);
+    assert!(!analysis.beats.is_empty());
+    assert_eq!(library.analysis(&added.id).unwrap(), Some(analysis.clone()));
+
     let stems = library.stems(&added.id);
     let mix = Mix {
         speed: 0.5,
@@ -73,7 +82,15 @@ fn imports_once_and_exports() {
             stem,
             apply_changes,
         };
-        export(&stems, &mix, &options, &target, |_| {}).unwrap();
+        export(
+            &stems,
+            analysis.beats.clone(),
+            &mix,
+            &options,
+            &target,
+            |_| {},
+        )
+        .unwrap();
         let audio = musie_audio::load(&target, 44_100).unwrap();
         let seconds = audio.frames() as f64 / 44_100.0;
         println!(

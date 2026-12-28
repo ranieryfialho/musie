@@ -1,19 +1,22 @@
-//! Processo isolado que executa uma separação e termina.
+//! Processo isolado que executa uma separação ou uma análise e termina.
 //!
-//! Recebe um `SeparationRequest` em uma linha do stdin e emite `WorkerEvent`s no
+//! Recebe um `WorkerRequest` em uma linha do stdin e emite `WorkerEvent`s no
 //! stdout. Se o stdin fechar, o aplicativo morreu e o worker encerra também.
 
 use std::io::{Read, Write};
 use std::process::ExitCode;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use musie_audio::Stereo;
-use musie_domain::{SAMPLE_RATE, SeparationRequest, StemFile, StemFormat, WorkerEvent};
+use musie_domain::{
+    Analysis, AnalysisRequest, SAMPLE_RATE, SeparationRequest, StemFile, StemFormat, WorkerEvent,
+    WorkerRequest,
+};
 use musie_infer::Separator;
 
 fn main() -> ExitCode {
     let (event, code) = match run() {
-        Ok((stems, frames)) => (WorkerEvent::Finished { stems, frames }, ExitCode::SUCCESS),
+        Ok(event) => (event, ExitCode::SUCCESS),
         Err(error) => (
             WorkerEvent::Failed {
                 message: format!("{error:#}"),
@@ -25,15 +28,25 @@ fn main() -> ExitCode {
     code
 }
 
-fn run() -> Result<(Vec<StemFile>, u64)> {
+fn run() -> Result<WorkerEvent> {
     let mut line = String::new();
     std::io::stdin().read_line(&mut line)?;
-    let request: SeparationRequest = serde_json::from_str(&line).context("pedido inválido")?;
+    let request: WorkerRequest = serde_json::from_str(&line).context("pedido inválido")?;
     std::thread::spawn(|| {
         let _ = std::io::stdin().read_to_end(&mut Vec::new());
         std::process::exit(1);
     });
+    match request {
+        WorkerRequest::Separate(request) => {
+            separate(&request).map(|(stems, frames)| WorkerEvent::Finished { stems, frames })
+        }
+        WorkerRequest::Analyze(request) => {
+            analyze(&request).map(|analysis| WorkerEvent::Analyzed { analysis })
+        }
+    }
+}
 
+fn separate(request: &SeparationRequest) -> Result<(Vec<StemFile>, u64)> {
     emit(&WorkerEvent::Decoding);
     let mix = musie_audio::load(&request.input, SAMPLE_RATE)?;
     emit(&WorkerEvent::LoadingModel);
@@ -66,6 +79,37 @@ fn run() -> Result<(Vec<StemFile>, u64)> {
         stems.push(StemFile { stem, path });
     }
     Ok((stems, frames))
+}
+
+/// As faixas somadas são a música original.
+fn analyze(request: &AnalysisRequest) -> Result<Analysis> {
+    let mut sum = Stereo {
+        channels: [Vec::new(), Vec::new()],
+        sample_rate: SAMPLE_RATE,
+    };
+    for path in &request.stems {
+        let stem = musie_audio::load(path, SAMPLE_RATE)?;
+        for (total, channel) in sum.channels.iter_mut().zip(&stem.channels) {
+            total.resize(total.len().max(channel.len()), 0.0);
+            for (total, value) in total.iter_mut().zip(channel) {
+                *total += value * musie_audio::LIBRARY_HEADROOM;
+            }
+        }
+    }
+    ensure!(sum.frames() > 0, "a música não tem faixas");
+    let sum = musie_audio::resample(sum, musie_analysis::RATE as u32)?;
+    let mono: Vec<f32> = sum.channels[0]
+        .iter()
+        .zip(&sum.channels[1])
+        .map(|(left, right)| (left + right) / 2.0)
+        .collect();
+    musie_analysis::analyze(
+        &mono,
+        &request.beats_model,
+        &request.chords_model,
+        &request.runtime,
+        request.threads,
+    )
 }
 
 fn emit(event: &WorkerEvent) {

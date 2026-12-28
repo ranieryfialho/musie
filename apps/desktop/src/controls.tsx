@@ -136,6 +136,7 @@ export function StepPanel(props: {
   name: string;
   value: string;
   changed: boolean;
+  children?: ReactNode;
   onLess(): void;
   onMore(): void;
   onReset(): void;
@@ -153,6 +154,7 @@ export function StepPanel(props: {
           <Plus size={24} strokeWidth={1.25} />
         </button>
       </div>
+      {props.children}
       <button type="button" className="text-button" disabled={!props.changed} onClick={props.onReset}>
         Restaurar
       </button>

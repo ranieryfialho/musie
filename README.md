@@ -12,6 +12,8 @@ Separador de faixas para músicos, em Rust. Tudo roda no seu computador, sem ser
 - Importa arquivos ou links do YouTube e do Spotify
 - Mixer com volume, lado, mudo e solo por faixa
 - Velocidade de 0,5× a 1,5× e tom de −12 a +12 semitons, independentes; a bateria não muda de tom
+- Metrônomo que segue as batidas da música, com volume, lado e 0,5×, 1× ou 2×
+- Acordes, tom e BPM reconhecidos no próprio computador, sempre no tom e na velocidade atuais
 - Repetição de um trecho
 - Exporta uma faixa ou a mixagem em MP3 ou WAV
 
@@ -34,8 +36,9 @@ npm run dev                       # só a tela, no navegador, com dados fictíci
 APPIMAGE_EXTRACT_AND_RUN=1 NO_STRIP=1 npm run bundle   # gera AppImage e .deb em target/release/bundle
 ```
 
-O pacote não inclui o modelo. Na primeira abertura, o aplicativo baixa os pesos oficiais do Demucs (84 MB),
-monta o arquivo ONNX e confere o resultado. Isso exige internet só nessa vez.
+O pacote não inclui os modelos. Na primeira abertura, uma tela mostra o que falta e baixa tudo de uma vez (105 MB; a
+alta qualidade é opcional). Os pesos vêm do endereço dos próprios autores, e o aplicativo monta os arquivos ONNX e
+confere o resultado. Se a internet cair, os modelos que já terminaram ficam guardados.
 
 Também dá para separar pelo terminal, na raiz do projeto:
 
@@ -50,8 +53,18 @@ cargo build --release
 | Rápida | htdemucs | 84 MB | 2,6 GB | 33 s |
 | Alta | SCNet XL | 214 MB | 3,0 GB | 3 min |
 
-O modelo de alta qualidade só é baixado quando for usado. Uma música já separada pode ser refeita em alta
+O modelo de alta qualidade pode ser baixado na primeira abertura ou quando for usado. Uma música já separada pode ser refeita em alta
 qualidade sem perder os ajustes. Cada minuto de música ocupa cerca de 42 MB na biblioteca.
+
+## Batidas e acordes
+
+Depois de separar, o musie reconhece batidas, compassos, acordes e tom. Músicas que já estavam na biblioteca
+passam por isso na primeira vez que forem abertas. Os dois modelos, [Beat This!](https://github.com/CPJKU/beat_this)
+e [BTC](https://github.com/jayg996/BTC-ISMIR19), têm licença MIT; as licenças estão em
+`crates/musie-model/LICENSES`.
+
+O reconhecimento erra às vezes: trechos sem ritmo marcado, inversões e acordes com muitas notas são os casos mais
+difíceis. Os acordes não informam o baixo (`C/E` aparece como `C`).
 
 ## Links
 
@@ -69,6 +82,7 @@ Baixar vídeos contraria os termos de uso do YouTube. Use com músicas que você
 ```bash
 cargo test
 MUSIE_TEST_SONG=/caminho/musica.mp3 cargo test --release -p musie-app -- --ignored   # com o modelo real
+cargo test -p musie-analysis -- --ignored   # batidas e acordes de uma música sintetizada
 cargo test -p musie-import -p musie-model -- --ignored   # links e modelo, usando a internet
 ```
 
@@ -76,7 +90,7 @@ cargo test -p musie-import -p musie-model -- --ignored   # links e modelo, usand
 
 As receitas em `crates/musie-model` têm o grafo ONNX e a posição de cada tensor, mas não os pesos. Para refazê-las,
 instale `tools/export-models/requirements.txt` com Python 3.12, rode `export_htdemucs.py` ou `export_scnet.py` e
-depois `make_recipe.py`.
+depois `make_recipe.py`. Os modelos de batidas e acordes vêm de `export_analysis.py`.
 
 ## Organização
 
@@ -97,7 +111,7 @@ depois `make_recipe.py`.
 
 ## Licenças
 
-O código é MIT. Os pesos do htdemucs não fazem parte deste repositório: o autor informa que a
+O código é [MIT](LICENSE). Os pesos do htdemucs não fazem parte deste repositório: o autor informa que a
 [licença deles não é clara](https://github.com/adefossez/demucs#license), então confira antes de uso comercial.
 
 Os pesos do SCNet XL são do projeto

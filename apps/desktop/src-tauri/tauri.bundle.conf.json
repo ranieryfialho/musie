@@ -1,6 +1,9 @@
 {
   "bundle": {
     "externalBin": ["bundle/musie-worker"],
-    "resources": { "bundle/libonnxruntime.so": "libonnxruntime.so" }
+    "resources": {
+      "bundle/libonnxruntime.so": "libonnxruntime.so",
+      "../../../crates/musie-model/LICENSES": "LICENCAS-DOS-MODELOS"
+    }
   }
 }

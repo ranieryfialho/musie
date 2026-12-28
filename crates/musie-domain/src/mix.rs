@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::Stem;
+use crate::{ClickRate, Stem};
 
 pub const MAX_GAIN: f32 = 2.0;
 pub const SPEED_RANGE: (f64, f64) = (0.5, 1.5);
@@ -29,6 +29,28 @@ impl Track {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Metronome {
+    pub gain: f32,
+    pub pan: f32,
+    pub muted: bool,
+    pub solo: bool,
+    pub rate: ClickRate,
+}
+
+impl Default for Metronome {
+    /// Começa mudo: só toca quando o usuário pede.
+    fn default() -> Self {
+        Self {
+            gain: 1.0,
+            pan: 0.0,
+            muted: true,
+            solo: false,
+            rate: ClickRate::Normal,
+        }
+    }
+}
+
 /// Trecho repetido, em segundos.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LoopRegion {
@@ -44,6 +66,9 @@ pub struct Mix {
     pub speed: f64,
     pub semitones: f32,
     pub region: Option<LoopRegion>,
+    /// Ausente nos ajustes salvos pelas primeiras versões.
+    #[serde(default)]
+    pub metronome: Metronome,
 }
 
 impl Default for Mix {
@@ -54,6 +79,7 @@ impl Default for Mix {
             speed: 1.0,
             semitones: 0.0,
             region: None,
+            metronome: Metronome::default(),
         }
     }
 }
@@ -66,6 +92,8 @@ impl Mix {
             track.gain = finite(track.gain, 1.0).clamp(0.0, MAX_GAIN);
             track.pan = finite(track.pan, 0.0).clamp(-1.0, 1.0);
         }
+        self.metronome.gain = finite(self.metronome.gain, 1.0).clamp(0.0, MAX_GAIN);
+        self.metronome.pan = finite(self.metronome.pan, 0.0).clamp(-1.0, 1.0);
         self.master = finite(self.master, 1.0).clamp(0.0, 1.0);
         self.semitones = finite(self.semitones, 0.0).clamp(SEMITONE_RANGE.0, SEMITONE_RANGE.1);
         if !self.speed.is_finite() {
@@ -77,17 +105,28 @@ impl Mix {
 
     /// Ganho dos dois canais. Solo silencia as demais; mudo sempre vence.
     pub fn channel_gains(&self, stem: Stem) -> [f32; 2] {
-        let any_solo = self.tracks.iter().any(|track| track.solo);
-        let Some(track) = self.tracks.iter().find(|track| track.stem == stem) else {
-            return [1.0, 1.0];
-        };
-        if track.muted || (any_solo && !track.solo) {
+        match self.tracks.iter().find(|track| track.stem == stem) {
+            Some(track) => self.gains(track.gain, track.pan, track.muted, track.solo),
+            None => [1.0, 1.0],
+        }
+    }
+
+    pub fn metronome_gains(&self) -> [f32; 2] {
+        let metronome = &self.metronome;
+        self.gains(
+            metronome.gain,
+            metronome.pan,
+            metronome.muted,
+            metronome.solo,
+        )
+    }
+
+    fn gains(&self, gain: f32, pan: f32, muted: bool, solo: bool) -> [f32; 2] {
+        let any_solo = self.metronome.solo || self.tracks.iter().any(|track| track.solo);
+        if muted || (any_solo && !solo) {
             return [0.0, 0.0];
         }
-        [
-            track.gain * (1.0 - track.pan).min(1.0),
-            track.gain * (1.0 + track.pan).min(1.0),
-        ]
+        [gain * (1.0 - pan).min(1.0), gain * (1.0 + pan).min(1.0)]
     }
 }
 
@@ -107,6 +146,27 @@ mod tests {
         assert_eq!(mix.channel_gains(mix.tracks[1].stem), [0.0, 0.0]);
         mix.tracks[0].muted = true;
         assert_eq!(mix.channel_gains(mix.tracks[0].stem), [0.0, 0.0]);
+    }
+
+    #[test]
+    fn metronome_starts_muted_and_takes_part_in_solo() {
+        let mut mix = Mix::default();
+        assert_eq!(mix.metronome_gains(), [0.0, 0.0]);
+        mix.metronome.muted = false;
+        assert_eq!(mix.metronome_gains(), [1.0, 1.0]);
+        mix.metronome.solo = true;
+        assert_eq!(mix.channel_gains(Stem::Vocals), [0.0, 0.0]);
+        mix.metronome.solo = false;
+        mix.tracks[0].solo = true;
+        assert_eq!(mix.metronome_gains(), [0.0, 0.0]);
+    }
+
+    #[test]
+    fn mixes_saved_before_the_metronome_still_open() {
+        let mut saved = serde_json::to_value(Mix::default()).unwrap();
+        saved.as_object_mut().unwrap().remove("metronome");
+        let mix: Mix = serde_json::from_value(saved).unwrap();
+        assert_eq!(mix, Mix::default());
     }
 
     #[test]

@@ -12,6 +12,7 @@ license = "MIT"
 musie-domain = { path = "crates/musie-domain" }
 musie-audio = { path = "crates/musie-audio" }
 musie-infer = { path = "crates/musie-infer" }
+musie-analysis = { path = "crates/musie-analysis" }
 musie-app = { path = "crates/musie-app" }
 musie-engine = { path = "crates/musie-engine" }
 musie-store = { path = "crates/musie-store" }

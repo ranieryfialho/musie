@@ -14,16 +14,76 @@ export interface Region {
   end: number;
 }
 
+/** Cliques por batida: metade, um ou dois. */
+export type ClickRate = "half" | "normal" | "double";
+
+export interface Metronome {
+  gain: number;
+  pan: number;
+  muted: boolean;
+  solo: boolean;
+  rate: ClickRate;
+}
+
+export type Quality =
+  | "min"
+  | "maj"
+  | "dim"
+  | "aug"
+  | "min6"
+  | "maj6"
+  | "min7"
+  | "min_maj7"
+  | "maj7"
+  | "dominant7"
+  | "dim7"
+  | "half_dim7"
+  | "sus2"
+  | "sus4";
+
+export interface Chord {
+  /** De 0 (dó) a 11 (si). */
+  root: number;
+  quality: Quality;
+}
+
+export interface Beat {
+  time: number;
+  /** Primeiro tempo do compasso. */
+  downbeat: boolean;
+  chord: Chord | null;
+}
+
+export interface Key {
+  tonic: number;
+  minor: boolean;
+}
+
+export interface Analysis {
+  bpm: number | null;
+  key: Key | null;
+  beats: Beat[];
+}
+
 export interface Mix {
   tracks: Track[];
   master: number;
   speed: number;
   semitones: number;
   region: Region | null;
+  metronome: Metronome;
 }
 
 /** Do mais rápido ao de maior qualidade. */
 export type Model = "htdemucs" | "scnet-xl";
+
+/** Modelo que o aplicativo baixa. */
+export interface ModelInfo {
+  name: Model | "beats" | "chords";
+  bytes: number;
+  installed: boolean;
+  optional: boolean;
+}
 
 export interface Song {
   id: string;
@@ -75,7 +135,9 @@ type Unsubscribe = () => void;
 
 export interface Api {
   songs(): Promise<Song[]>;
-  openSong(id: string): Promise<{ song: Song; mix: Mix }>;
+  /** `analysis` é nula enquanto a música não passar por `analyzeSong`. */
+  openSong(id: string): Promise<{ song: Song; mix: Mix; analysis: Analysis | null }>;
+  analyzeSong(id: string): Promise<Analysis>;
   closeSong(): Promise<void>;
   peaks(id: string): Promise<Uint8Array>;
   removeSong(id: string): Promise<void>;
@@ -94,15 +156,16 @@ export interface Api {
   /** `false` quando é preciso indicar o arquivo original de novo. */
   improveSong(id: string): Promise<boolean>;
   cancelJob(id: number): Promise<void>;
-  modelReady(): Promise<boolean>;
-  installModel(): Promise<void>;
+  models(): Promise<ModelInfo[]>;
+  /** Instala os necessários que faltarem; com `optional`, os opcionais também. */
+  installModels(optional: boolean): Promise<void>;
   exportSong(id: string, mix: Mix, options: ExportOptions, target: string): Promise<void>;
   pickSongs(): Promise<string[]>;
   pickTarget(name: string): Promise<string | null>;
   onJobs(listener: (jobs: Job[]) => void): Unsubscribe;
   onImported(listener: (song: Song) => void): Unsubscribe;
   onExportProgress(listener: (percent: number) => void): Unsubscribe;
-  onModelProgress(listener: (percent: number) => void): Unsubscribe;
+  onModelsProgress(listener: (percent: number) => void): Unsubscribe;
   onLinkToolsProgress(listener: (percent: number) => void): Unsubscribe;
   onDrop(listener: (event: { over: boolean; paths?: string[] }) => void): Unsubscribe;
 }

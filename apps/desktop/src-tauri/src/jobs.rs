@@ -8,6 +8,7 @@ use anyhow::{Result, ensure};
 use musie_app::{Imported, Library, Origin, Tools};
 use musie_domain::{Model, WorkerEvent};
 use musie_import::{Downloaded, Toolbox};
+use musie_model::Package;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
@@ -187,6 +188,13 @@ fn run_next(
     };
     match import(&job, library, tools, links, &report) {
         Ok(imported) => {
+            if let Imported::Added(song) = &imported {
+                report("Reconhecendo batidas e acordes", 0.98, None);
+                // Se falhar, tenta de novo quando a música for aberta.
+                if let Err(error) = library.analyze(&song.id, tools, &job.cancelled) {
+                    eprintln!("análise de {}: {error:#}", song.title);
+                }
+            }
             lock(board).jobs.retain(|current| current.id != job.id);
             if let Imported::Added(song) | Imported::AlreadyThere(song) = imported {
                 let _ = app.emit("imported", song);
@@ -223,9 +231,10 @@ fn import(
     report: Report,
 ) -> Result<Imported> {
     let mut start = 0.0;
-    if !library.model_path(job.model).is_file() {
+    let package = Package::Separation(job.model);
+    if !library.installed(package) {
         let mut progress = steps("Baixando o modelo, só na primeira vez", start, report);
-        library.install_model(job.model, |done| {
+        library.install(&[package], |done| {
             ensure!(!job.cancelled.load(Ordering::Relaxed), "cancelado");
             progress(done);
             Ok(())
@@ -301,7 +310,9 @@ fn separation(start: f64, report: Report) -> impl FnMut(&WorkerEvent) {
                 ("Separando as faixas", 0.05 + 0.9 * share)
             }
             WorkerEvent::Writing => ("Salvando", 0.96),
-            WorkerEvent::Finished { .. } | WorkerEvent::Failed { .. } => return,
+            WorkerEvent::Finished { .. }
+            | WorkerEvent::Analyzed { .. }
+            | WorkerEvent::Failed { .. } => return,
         };
         report(stage, start + progress * (1.0 - start), remaining);
     }

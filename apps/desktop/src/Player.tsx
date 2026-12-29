@@ -34,7 +34,7 @@ import {
   type Track,
   api,
 } from "./api";
-import { Chords } from "./Chords";
+import { Chords, type Follow } from "./Chords";
 import { Lyrics } from "./Lyrics";
 import { Menu, PanKnob, Slider, StepPanel } from "./controls";
 import { Effects, usesEffects } from "./Effects";
@@ -46,8 +46,8 @@ const SKIP = 5;
 /** Intervalo entre as consultas ao player, em milissegundos. */
 const ASK = 100;
 const ASK_IN_BACKGROUND = 200;
-/** Umas 30 atualizações da tela por segundo, seja qual for o monitor. */
-const FRAME = 30;
+/** Intervalo entre os passos do risco, em milissegundos: um a cada meio pixel, dentro destes limites. */
+const STEP = [16, 50] as const;
 const MIN_REGION = 0.5;
 const RATES: [ClickRate, string][] = [
   ["half", "0,5×"],
@@ -157,11 +157,12 @@ export function Player({ id, mini, splitting, autoplay, onPrevious, onNext, onBa
   const progress = useRef<HTMLInputElement>(null);
   const playhead = useRef<HTMLDivElement>(null);
   const position = useRef(0);
-  const followChords = useRef<((seconds: number) => void) | null>(null);
+  const followChords = useRef<Follow | null>(null);
   const followLyrics = useRef<((seconds: number) => void) | null>(null);
-  const show = useCallback((seconds: number, duration: number) => {
+  /** `speed` é a velocidade em que a música toca, ou zero se está parada. */
+  const show = useCallback((seconds: number, duration: number, speed = 0) => {
     position.current = seconds;
-    followChords.current?.(seconds);
+    followChords.current?.(seconds, speed);
     followLyrics.current?.(seconds);
     // Só mexe no que mudou de lugar na tela: redesenhar as faixas a cada quadro pesa muito.
     if (playhead.current) {
@@ -215,7 +216,7 @@ export function Player({ id, mini, splitting, autoplay, onPrevious, onNext, onBa
             // Diferenças pequenas entram aos poucos, para o movimento não tremer.
             const smooth = state.playing && wasPlaying && Math.abs(drift) < 0.06;
             anchor.current = { position: smooth ? state.position - drift * 0.8 : state.position, at: performance.now() };
-            if (!state.playing || small.current) show(state.position, duration);
+            if (!state.playing || small.current) show(state.position, duration, 0);
           }
           const ended = wasPlaying && !state.playing && state.position >= duration - 0.5;
           wasPlaying = state.playing;
@@ -239,15 +240,15 @@ export function Player({ id, mini, splitting, autoplay, onPrevious, onNext, onBa
   }, [ready, duration, show, estimate, onError]);
   useEffect(() => {
     if (!playing || mini) return;
-    let drawn = 0;
-    let frame = requestAnimationFrame(function draw(now) {
-      if (now - drawn >= FRAME) {
-        drawn = now;
-        show(estimate(), duration);
-      }
-      frame = requestAnimationFrame(draw);
-    });
-    return () => cancelAnimationFrame(frame);
+    let timer = 0;
+    const move = () => {
+      const speed = latest.current?.speed ?? 1;
+      show(estimate(), duration, speed);
+      const width = playhead.current?.parentElement?.clientWidth ?? 0;
+      timer = window.setTimeout(move, clamp((500 * duration) / (width * speed || 1), ...STEP));
+    };
+    move();
+    return () => clearTimeout(timer);
   }, [playing, mini, duration, show, estimate]);
 
   const seek = useCallback(

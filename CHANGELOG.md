@@ -2,6 +2,10 @@
 
 O GitHub usa a seção de cada versão como texto da página de download.
 
+## 0.3.3
+
+- Os acordes correm bem mais suaves, na velocidade do monitor. Na 0.3.2 eles tinham ficado um pouco travados
+
 ## 0.3.2
 
 - Tocar uma música pesa bem menos: a tela só redesenha o que se mexe

@@ -235,7 +235,9 @@ progress::-webkit-progress-value { background: var(--accent); }
 .region { position: absolute; top: 0; bottom: 58px; border: solid #fff; border-width: 0 1.5px; }
 .region span { position: absolute; top: 4px; left: 8px; padding: 1px 6px; border-radius: 4px; background: var(--bg); font-size: 11px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 
-.chords { position: relative; height: 74px; margin: 10px 12px 0 18px; overflow: hidden; border-radius: 10px; background: var(--panel); }
+.chords { position: relative; height: 74px; margin: 10px 12px 0 18px; overflow: hidden; }
+/* Os cantos ficam no fundo: arredondar o recorte da faixa que anda pesa em cada quadro. */
+.chords::before { content: ""; position: absolute; inset: 0; border-radius: 10px; background: var(--panel); }
 .chord-strip { position: absolute; left: 50%; top: 0; bottom: 0; display: flex; will-change: transform; }
 .bar { display: flex; flex: none; border-left: 1.5px solid #555; margin-left: -1.5px; }
 .bar button { position: relative; flex: none; width: var(--beat); padding: 0; overflow: visible; font-size: 17px; font-weight: 600; text-align: left; text-indent: 7px; white-space: nowrap; color: #bdbdbd; }

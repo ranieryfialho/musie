@@ -4,6 +4,11 @@ import { time } from "./format";
 
 /** Largura de uma batida, em pixels. */
 const WIDTH = 64;
+/** Diferença tolerada entre a faixa e a música, em segundos. Corrigir menos que isso faria tremer. */
+const TOLERANCE = 0.04;
+
+/** Recebe a posição na música e a velocidade em que ela toca, ou zero se está parada. */
+export type Follow = (seconds: number, speed: number) => void;
 
 /** Posição na música medida em batidas, com fração. */
 function beatAt(beats: Beat[], seconds: number): number {
@@ -21,12 +26,26 @@ function beatAt(beats: Beat[], seconds: number): number {
   return index + (seconds - start) / (at(index + 1) - start);
 }
 
+/** O movimento da música inteira. O navegador o anima sozinho, na velocidade do monitor. */
+function motion(strip: HTMLElement, beats: Beat[]): Animation {
+  // Sobra no fim, para a faixa seguir andando depois da última batida.
+  const end = (beats.at(-1)?.time ?? 0) + 60;
+  const times = [0, ...beats.map((beat) => beat.time).filter((time) => time > 0), end];
+  const frames = times.map((time) => ({
+    offset: time / end,
+    transform: `translateX(${-beatAt(beats, time) * WIDTH}px)`,
+  }));
+  const animation = strip.animate(frames, { duration: end * 1000, fill: "both" });
+  animation.pause();
+  return animation;
+}
+
 interface Props {
   beats: Beat[];
   /** Nomes dos acordes, já no tom atual: um na batida e um no meio dela, para cada batida. */
   names: string[];
-  /** Recebe a função que acompanha a posição, chamada a cada quadro da tela. */
-  follow: { current: ((seconds: number) => void) | null };
+  /** Recebe a função que acompanha a posição. */
+  follow: { current: Follow | null };
   position: { current: number };
   onSeek(seconds: number): void;
 }
@@ -40,21 +59,27 @@ export function Chords({ beats, names, follow, position, onSeek }: Props) {
   }, [beats]);
 
   useEffect(() => {
-    const cells = strip.current?.querySelectorAll("button");
+    if (!strip.current) return;
+    const cells = strip.current.querySelectorAll("button");
+    const animation = motion(strip.current, beats);
     let current: Element | undefined;
-    follow.current = (seconds) => {
-      if (!strip.current) return;
-      const beat = beatAt(beats, seconds);
-      strip.current.style.transform = `translateX(${-beat * WIDTH}px)`;
-      const next = cells?.[Math.floor(beat + 0.001)];
+    follow.current = (seconds, speed) => {
+      const drift = seconds - Number(animation.currentTime) / 1000;
+      if (speed ? Math.abs(drift) > TOLERANCE : drift) animation.currentTime = seconds * 1000;
+      if (speed && animation.playbackRate !== speed) animation.playbackRate = speed;
+      if (speed && animation.playState !== "running") animation.play();
+      if (!speed && animation.playState === "running") animation.pause();
+      // O destaque segue o que se vê na faixa, não a posição exata.
+      const next = cells[Math.floor(beatAt(beats, Number(animation.currentTime) / 1000) + 0.001)];
       if (next === current) return;
       current?.removeAttribute("aria-current");
       next?.setAttribute("aria-current", "true");
       current = next;
     };
-    follow.current(position.current);
+    follow.current(position.current, 0);
     return () => {
       follow.current = null;
+      animation.cancel();
       current?.removeAttribute("aria-current");
     };
   }, [beats, follow, position]);

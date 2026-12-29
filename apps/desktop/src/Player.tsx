@@ -43,6 +43,11 @@ import { STEM_NAMES, clamp, message, naming, signed, speedLabel, time } from "./
 import { Waveform } from "./Waveform";
 
 const SKIP = 5;
+/** Intervalo entre as consultas ao player, em milissegundos. */
+const ASK = 100;
+const ASK_IN_BACKGROUND = 200;
+/** Umas 30 atualizações da tela por segundo, seja qual for o monitor. */
+const FRAME = 30;
 const MIN_REGION = 0.5;
 const RATES: [ClickRate, string][] = [
   ["half", "0,5×"],
@@ -148,9 +153,9 @@ export function Player({ id, mini, splitting, autoplay, onPrevious, onNext, onBa
     [id, onError],
   );
 
-  const timeline = useRef<HTMLDivElement>(null);
   const clock = useRef<HTMLSpanElement>(null);
   const progress = useRef<HTMLInputElement>(null);
+  const playhead = useRef<HTMLDivElement>(null);
   const position = useRef(0);
   const followChords = useRef<((seconds: number) => void) | null>(null);
   const followLyrics = useRef<((seconds: number) => void) | null>(null);
@@ -158,10 +163,19 @@ export function Player({ id, mini, splitting, autoplay, onPrevious, onNext, onBa
     position.current = seconds;
     followChords.current?.(seconds);
     followLyrics.current?.(seconds);
-    timeline.current?.style.setProperty("--played", String(duration ? seconds / duration : 0));
+    // Só mexe no que mudou de lugar na tela: redesenhar as faixas a cada quadro pesa muito.
+    if (playhead.current) {
+      const width = playhead.current.parentElement?.clientWidth ?? 0;
+      const moved = `translateX(${Math.round((duration ? seconds / duration : 0) * width * 2) / 2}px)`;
+      if (playhead.current.style.transform !== moved) playhead.current.style.transform = moved;
+    }
     if (progress.current) {
-      progress.current.value = String(seconds);
-      progress.current.style.setProperty("--fill", `${duration ? (seconds / duration) * 100 : 0}%`);
+      const shown = Math.round(seconds * 4) / 4;
+      const fill = `${duration ? (shown / duration) * 100 : 0}%`;
+      if (progress.current.style.getPropertyValue("--fill") !== fill) {
+        progress.current.value = String(seconds);
+        progress.current.style.setProperty("--fill", fill);
+      }
     }
     const text = time(seconds);
     if (clock.current && clock.current.textContent !== text) clock.current.textContent = text;
@@ -173,18 +187,36 @@ export function Player({ id, mini, splitting, autoplay, onPrevious, onNext, onBa
   next.current = onNext;
   const small = useRef(mini);
   small.current = mini;
+  /** Última posição confirmada pelo player. Entre uma consulta e outra, a tela a estima. */
+  const anchor = useRef({ position: 0, at: 0 });
+  const seeks = useRef(0);
+  const estimate = useCallback(() => {
+    const { position: from, at } = anchor.current;
+    const { speed = 1, region = null } = latest.current ?? {};
+    let seconds = from + ((performance.now() - at) / 1000) * speed;
+    if (region && from < region.end && seconds >= region.end) seconds += region.start - region.end;
+    return Math.min(seconds, duration);
+  }, [duration]);
   useEffect(() => {
     if (!ready) return;
     let stopped = false;
     let lastError: string | null = null;
     let wasPlaying = false;
-    const tick = async () => {
+    const ask = async () => {
       while (!stopped) {
         try {
+          const before = seeks.current;
           const state = await api.playerState();
           if (stopped) return;
           setPlaying(state.playing);
-          show(state.position, duration);
+          // Uma resposta pedida antes de um salto traria a posição antiga de volta.
+          if (before === seeks.current) {
+            const drift = state.position - estimate();
+            // Diferenças pequenas entram aos poucos, para o movimento não tremer.
+            const smooth = state.playing && wasPlaying && Math.abs(drift) < 0.06;
+            anchor.current = { position: smooth ? state.position - drift * 0.8 : state.position, at: performance.now() };
+            if (!state.playing || small.current) show(state.position, duration);
+          }
           const ended = wasPlaying && !state.playing && state.position >= duration - 0.5;
           wasPlaying = state.playing;
           if (ended && next.current) return next.current();
@@ -196,30 +228,40 @@ export function Player({ id, mini, splitting, autoplay, onPrevious, onNext, onBa
           onError(error);
           return;
         }
-        // Com a janela minimizada não há quadros, mas a próxima música precisa começar.
-        await new Promise((done) => {
-          if (small.current || document.hidden) setTimeout(done, 200);
-          else {
-            const timer = setTimeout(done, 500);
-            requestAnimationFrame(() => {
-              clearTimeout(timer);
-              done(null);
-            });
-          }
-        });
+        const wait = small.current || document.hidden ? ASK_IN_BACKGROUND : ASK;
+        await new Promise((done) => setTimeout(done, wait));
       }
     };
-    void tick();
+    void ask();
     return () => {
       stopped = true;
     };
-  }, [ready, duration, show, onError]);
+  }, [ready, duration, show, estimate, onError]);
+  useEffect(() => {
+    if (!playing || mini) return;
+    let drawn = 0;
+    let frame = requestAnimationFrame(function draw(now) {
+      if (now - drawn >= FRAME) {
+        drawn = now;
+        show(estimate(), duration);
+      }
+      frame = requestAnimationFrame(draw);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [playing, mini, duration, show, estimate]);
 
   const seek = useCallback(
     (seconds: number) => {
       const target = clamp(seconds, 0, duration);
+      seeks.current += 1;
+      anchor.current = { position: target, at: performance.now() };
       show(target, duration);
-      api.seek(target).catch(onError);
+      api
+        .seek(target)
+        .catch(onError)
+        .finally(() => {
+          seeks.current += 1;
+        });
     },
     [duration, show, onError],
   );
@@ -328,6 +370,7 @@ export function Player({ id, mini, splitting, autoplay, onPrevious, onNext, onBa
     change((current) => ({ ...current, metronome: { ...current.metronome, ...values } }));
   const setSpeed = (speed: number) => change((current) => ({ ...current, speed: clamp(speed, 0.5, 1.5) }));
   const bpm = analysis?.bpm ?? null;
+  const percent = (seconds: number) => `${(seconds / duration) * 100}%`;
   const currentBpm = bpm && Math.round(bpm * mix.speed);
   /** Anda 1 BPM ou, sem o andamento, 0,05×. */
   const stepSpeed = (direction: number) => {
@@ -454,7 +497,7 @@ export function Player({ id, mini, splitting, autoplay, onPrevious, onNext, onBa
       </header>
 
       <div className="stage">
-        <div className="tracks" ref={timeline} style={{ "--lanes": mix.tracks.length + 1 } as CSSProperties}>
+        <div className="tracks" style={{ "--lanes": mix.tracks.length + 1 } as CSSProperties}>
           <Ruler duration={duration} region={mix.region} onRegion={setRegion} onSeek={seek} />
           {mix.tracks.map((track, order) => {
             const name = STEM_NAMES[track.stem];
@@ -535,19 +578,20 @@ export function Player({ id, mini, splitting, autoplay, onPrevious, onNext, onBa
           </button>
           <div className="overlay" aria-hidden>
             {mix.region && (
-              <div
-                className="region"
-                style={{
-                  left: `${(mix.region.start / duration) * 100}%`,
-                  width: `${((mix.region.end - mix.region.start) / duration) * 100}%`,
-                }}
-              >
-                <span>
-                  {time(mix.region.start)} – {time(mix.region.end)}
-                </span>
-              </div>
+              <>
+                <i className="shade" style={{ left: 0, width: percent(mix.region.start) }} />
+                <i className="shade" style={{ left: percent(mix.region.end), right: 0 }} />
+                <div
+                  className="region"
+                  style={{ left: percent(mix.region.start), width: percent(mix.region.end - mix.region.start) }}
+                >
+                  <span>
+                    {time(mix.region.start)} – {time(mix.region.end)}
+                  </span>
+                </div>
+              </>
             )}
-            <div className="playhead" />
+            <div className="playhead" ref={playhead} />
           </div>
         </div>
         {showLyrics && (

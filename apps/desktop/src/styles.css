@@ -188,7 +188,6 @@ progress::-webkit-progress-value { background: var(--accent); }
 .player-header h1 { flex: 1; min-width: 0; margin-left: 4px; font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .tracks {
-  --played: 0;
   position: relative; overflow-y: auto; padding: 4px 12px 0 18px;
   display: grid; grid-template-columns: 202px minmax(0, 1fr);
   grid-template-rows: 40px repeat(var(--lanes), minmax(52px, 88px)) 58px; row-gap: 4px;
@@ -228,10 +227,12 @@ progress::-webkit-progress-value { background: var(--accent); }
 .rates button:hover { color: var(--text); }
 .rates button[aria-pressed="true"] { background: #4a4a4a; color: var(--text); }
 .lane-note { position: absolute; inset: 0; display: grid; place-items: center; padding: 0 12px; font-size: 12px; text-align: center; color: var(--text); }
-.overlay { grid-area: 1 / 2 / -1 / 3; z-index: 1; position: relative; pointer-events: none; clip-path: inset(0 -8px); }
-.playhead { position: absolute; top: 0; bottom: 0; left: calc(var(--played) * 100%); width: 1.5px; margin-left: -0.75px; background: #fff; }
+.overlay { grid-area: 1 / 2 / -1 / 3; z-index: 1; position: relative; pointer-events: none; }
+/* Sem recortes aqui: em volta do risco que anda, eles dobrariam o custo de cada quadro. */
+.shade { position: absolute; top: 0; bottom: 0; background: rgb(7 7 7 / 0.55); }
+.playhead { position: absolute; top: 0; bottom: 0; left: 0; width: 1.5px; margin-left: -0.75px; background: #fff; will-change: transform; }
 .playhead::before { content: ""; position: absolute; top: 0; left: 50%; width: 13px; height: 18px; translate: -50%; border-radius: 2px; background: #fff; clip-path: polygon(0 0, 100% 0, 100% 68%, 50% 100%, 0 68%); }
-.region { position: absolute; top: 0; bottom: 58px; border: solid #fff; border-width: 0 1.5px; box-shadow: 0 0 0 100vw rgb(7 7 7 / 0.55); }
+.region { position: absolute; top: 0; bottom: 58px; border: solid #fff; border-width: 0 1.5px; }
 .region span { position: absolute; top: 4px; left: 8px; padding: 1px 6px; border-radius: 4px; background: var(--bg); font-size: 11px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 
 .chords { position: relative; height: 74px; margin: 10px 12px 0 18px; overflow: hidden; border-radius: 10px; background: var(--panel); }

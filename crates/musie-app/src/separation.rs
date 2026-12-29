@@ -113,14 +113,22 @@ fn run(
     if std::env::var_os(SIMULATED_CARDS).is_none() {
         command.env(SIMULATED_CARDS, "*lvp*");
     }
-    // Sem isto, o Windows abre uma janela de terminal para o processo.
+    // Sem janela de terminal (CREATE_NO_WINDOW) e cedendo a vez aos outros programas
+    // (BELOW_NORMAL_PRIORITY_CLASS).
     #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000 | 0x4000);
     let mut process = Worker(
         command
             .spawn()
             .with_context(|| format!("não foi possível iniciar {}", worker.display()))?,
     );
+    // Cede a vez aos outros programas. O worker ainda espera o pedido, então as threads
+    // que ele criar já nascem assim.
+    #[cfg(unix)]
+    // SAFETY: só muda a prioridade do processo que acabamos de criar.
+    unsafe {
+        libc::setpriority(libc::PRIO_PROCESS, process.0.id(), 10);
+    }
     let mut stdin = process.0.stdin.take().context("worker sem stdin")?;
     writeln!(stdin, "{}", serde_json::to_string(request)?)?;
 

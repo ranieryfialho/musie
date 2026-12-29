@@ -2,6 +2,12 @@
 
 O GitHub usa a seção de cada versão como texto da página de download.
 
+## 0.3.2
+
+- Tocar uma música pesa bem menos: a tela só redesenha o que se mexe
+- Com a música pausada, o musie quase não usa o processador
+- A separação cede a vez aos outros programas do computador
+
 ## 0.3.1
 
 - **macOS:** a separação ficava dezenas de vezes mais lenta que o normal, e uma música podia passar de uma hora. Agora

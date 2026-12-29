@@ -5,7 +5,9 @@ function draw(canvas: HTMLCanvasElement, peaks: Uint8Array) {
   const scale = window.devicePixelRatio || 1;
   canvas.width = Math.round(width * scale);
   canvas.height = Math.round(height * scale);
-  const context = canvas.getContext("2d");
+  // O desenho é fixo: sem esta opção, cada onda vira uma camada a mais para a placa de
+  // vídeo juntar em todos os quadros.
+  const context = canvas.getContext("2d", { willReadFrequently: true });
   if (!context || !peaks.length) return;
   context.fillStyle = getComputedStyle(canvas).color;
   // Uma coluna por pixel da tela, com uma linha fina onde há silêncio.

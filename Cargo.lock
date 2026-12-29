@@ -2374,7 +2374,7 @@ dependencies = [
 
 [[package]]
 name = "musie-analysis"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "anyhow",
  "musie-domain",
@@ -2386,11 +2386,12 @@ dependencies = [
 
 [[package]]
 name = "musie-app"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "anyhow",
  "blake3",
  "hound",
+ "libc",
  "mp3lame-encoder",
  "musie-audio",
  "musie-domain",
@@ -2404,7 +2405,7 @@ dependencies = [
 
 [[package]]
 name = "musie-audio"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "anyhow",
  "hound",
@@ -2414,7 +2415,7 @@ dependencies = [
 
 [[package]]
 name = "musie-cli"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -2426,7 +2427,7 @@ dependencies = [
 
 [[package]]
 name = "musie-desktop"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "anyhow",
  "musie-app",
@@ -2446,7 +2447,7 @@ dependencies = [
 
 [[package]]
 name = "musie-domain"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -2454,7 +2455,7 @@ dependencies = [
 
 [[package]]
 name = "musie-engine"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "anyhow",
  "cpal",
@@ -2469,7 +2470,7 @@ dependencies = [
 
 [[package]]
 name = "musie-import"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "anyhow",
  "libc",
@@ -2483,7 +2484,7 @@ dependencies = [
 
 [[package]]
 name = "musie-infer"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "anyhow",
  "musie-domain",
@@ -2493,7 +2494,7 @@ dependencies = [
 
 [[package]]
 name = "musie-model"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "anyhow",
  "half",
@@ -2507,7 +2508,7 @@ dependencies = [
 
 [[package]]
 name = "musie-net"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "anyhow",
  "sha2",
@@ -2516,7 +2517,7 @@ dependencies = [
 
 [[package]]
 name = "musie-store"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "anyhow",
  "musie-domain",
@@ -2527,7 +2528,7 @@ dependencies = [
 
 [[package]]
 name = "musie-worker"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "anyhow",
  "musie-analysis",

@@ -62,7 +62,7 @@ export function createMock(): Api {
   let models: ModelInfo[] = [
     { name: "htdemucs", bytes: 84_141_911, disk: null, installed, optional: false, card: null },
     { name: "beats", bytes: 8_451_101, disk: null, installed, optional: false, card: null },
-    { name: "chords", bytes: 12_229_576, disk: null, installed, optional: false, card: null },
+    { name: "chords-cnn", bytes: 28_730_939, disk: null, installed, optional: false, card: null },
     { name: "whisper-small", bytes: 251_516_681, disk: null, installed, optional: false, card: null },
     { name: "graphics", bytes: 18_122_790, disk: null, installed: installed && !location.search.includes("placa-nova"), optional: false, card: "NVIDIA GeForce RTX 3060" },
     { name: "htdemucs-6s", bytes: 54_996_327, disk: null, installed, optional: true, card: null },

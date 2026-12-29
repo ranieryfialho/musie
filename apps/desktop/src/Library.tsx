@@ -98,8 +98,9 @@ export function Library(props: Props) {
               <span>
                 <strong>6 faixas, com guitarra e teclado</strong>
                 <small>
-                  Guitarra e violão ficam juntos em uma faixa; piano e teclado, em outra. Em algumas músicas o
-                  teclado continua quase todo em “outros”. Demora mais e baixa 55 MB na primeira vez.
+                  Voz, bateria e baixo saem iguais. Guitarra (com violão) e teclado (com piano) são bem menos
+                  limpos, e em algumas músicas o teclado continua quase todo em “outros”. Demora mais e baixa
+                  55 MB na primeira vez.
                 </small>
               </span>
             </label>

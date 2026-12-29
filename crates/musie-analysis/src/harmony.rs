@@ -5,8 +5,47 @@ use musie_domain::{Chord, Key, Quality};
 /// Rótulos do modelo: 12 fundamentais × 14 tipos, "outro" e "sem acorde".
 pub const LABELS: usize = 12 * Quality::ALL.len() + 2;
 
-/// Resistência a trocar de acorde na batida e no meio dela, para ignorar notas de passagem.
-const CHANGE: [f32; 2] = [3.0, 5.0];
+/// Resistência a trocar de acorde, para ignorar notas de passagem. Quase toda troca
+/// acontece no começo do compasso ou na metade dele.
+#[derive(Clone, Copy)]
+pub enum Moment {
+    Bar,
+    HalfBar,
+    Beat,
+    Offbeat,
+}
+
+impl Moment {
+    const fn resistance(self) -> f32 {
+        match self {
+            Self::Bar => 16.0,
+            Self::HalfBar => 24.0,
+            Self::Beat => 32.0,
+            Self::Offbeat => 56.0,
+        }
+    }
+}
+
+/// Momento de cada batida, dado quais começam um compasso.
+pub fn moments(downbeats: &[bool]) -> Vec<Moment> {
+    let bars: Vec<usize> = (0..downbeats.len()).filter(|i| downbeats[*i]).collect();
+    let mut moments = vec![Moment::Beat; downbeats.len()];
+    for (index, bar) in bars.iter().enumerate() {
+        moments[*bar] = Moment::Bar;
+        // O último compasso segue o tamanho do anterior.
+        let size = match (bars.get(index + 1), index.checked_sub(1)) {
+            (Some(next), _) => next - bar,
+            (None, Some(previous)) => bar - bars[previous],
+            (None, None) => continue,
+        };
+        if size % 2 == 0
+            && let Some(moment) = moments.get_mut(bar + size / 2)
+        {
+            *moment = Moment::HalfBar;
+        }
+    }
+    moments
+}
 
 fn chord(label: usize) -> Option<Chord> {
     let quality = Quality::ALL[label % Quality::ALL.len()];
@@ -19,15 +58,15 @@ pub fn sounds(scores: &[f32; LABELS]) -> bool {
     chord(strongest(scores)).is_some()
 }
 
-/// Um acorde para cada intervalo entre dois limites, em quadros; os limites alternam entre
-/// a batida e o meio dela. `scores` traz `LABELS` log-probabilidades por quadro.
-pub fn chords(scores: &[f32], limits: &[f64]) -> Vec<Option<Chord>> {
+/// Um acorde para cada intervalo entre dois limites, em quadros. `moments` diz onde cada
+/// intervalo começa e `scores` traz `LABELS` log-probabilidades por quadro.
+pub fn chords(scores: &[f32], limits: &[f64], moments: &[Moment]) -> Vec<Option<Chord>> {
     let frames = scores.as_chunks::<LABELS>().0;
     let mut totals = vec![0.0f32; LABELS];
     let mut history = Vec::with_capacity(limits.len());
-    for (index, span) in limits.windows(2).enumerate() {
+    for (span, moment) in limits.windows(2).zip(moments) {
         let best = strongest(&totals);
-        let change = totals[best] - CHANGE[index % 2];
+        let change = totals[best] - moment.resistance();
         let mut from: Vec<usize> = (0..LABELS).collect();
         for (total, from) in totals.iter_mut().zip(&mut from) {
             if *total < change {
@@ -152,19 +191,26 @@ mod tests {
         assert_eq!(key(&[None, None]), None);
     }
 
+    /// Batida e meio dela, alternados.
+    fn alternating() -> [Moment; 8] {
+        std::array::from_fn(|i| [Moment::Beat, Moment::Offbeat][i % 2])
+    }
+
     #[test]
     fn a_brief_doubt_does_not_change_the_chord() {
-        let mut scores = vec![-6.0; LABELS * 40];
+        let mut scores = vec![-6.0; LABELS * 160];
         let maj = |root: usize| root * 14 + 1;
-        for frame in 0..40 {
-            let label = if frame < 20 { maj(0) } else { maj(7) };
+        for frame in 0..160 {
+            let label = if frame < 80 { maj(0) } else { maj(7) };
             scores[frame * LABELS + label] = -0.1;
         }
-        // Um quadro isolado aponta outro acorde.
-        scores[7 * LABELS + maj(0)] = -2.0;
-        scores[7 * LABELS + maj(9)] = -0.2;
-        let limits: Vec<_> = (0..9).map(|i| f64::from(i) * 5.0 - 0.5).collect();
-        let roots: Vec<_> = chords(&scores, &limits)
+        // Uma nota de passagem aponta outro acorde.
+        for frame in 26..30 {
+            scores[frame * LABELS + maj(0)] = -2.0;
+            scores[frame * LABELS + maj(9)] = -0.2;
+        }
+        let limits: Vec<_> = (0..9).map(|i| f64::from(i) * 20.0 - 0.5).collect();
+        let roots: Vec<_> = chords(&scores, &limits, &alternating())
             .into_iter()
             .map(|chord| chord.unwrap().root)
             .collect();
@@ -173,17 +219,58 @@ mod tests {
 
     #[test]
     fn a_chord_may_start_between_beats() {
-        let mut scores = vec![-6.0; LABELS * 40];
-        for frame in 0..40 {
-            let root = if frame < 15 { 0 } else { 7 };
+        let mut scores = vec![-6.0; LABELS * 160];
+        for frame in 0..160 {
+            let root = if frame < 60 { 0 } else { 7 };
             scores[frame * LABELS + root * 14 + 1] = -0.1;
         }
-        let limits: Vec<_> = (0..9).map(|i| f64::from(i) * 5.0 - 0.5).collect();
-        let roots: Vec<_> = chords(&scores, &limits)
+        let limits: Vec<_> = (0..9).map(|i| f64::from(i) * 20.0 - 0.5).collect();
+        let roots: Vec<_> = chords(&scores, &limits, &alternating())
             .into_iter()
             .map(|chord| chord.unwrap().root)
             .collect();
         assert_eq!(roots, [0, 0, 0, 7, 7, 7, 7, 7]);
+    }
+
+    #[test]
+    fn a_doubtful_change_goes_to_the_start_of_the_bar() {
+        // O acorde muda um pouco antes do compasso, mas sem certeza.
+        let mut scores = vec![-6.0; LABELS * 160];
+        for frame in 0..160 {
+            let (old, new) = match frame {
+                0..70 => (-0.1, -5.0),
+                70..80 => (-2.0, -0.4),
+                _ => (-5.0, -0.1),
+            };
+            scores[frame * LABELS + 1] = old;
+            scores[frame * LABELS + 7 * 14 + 1] = new;
+        }
+        let limits: Vec<_> = (0..9).map(|i| f64::from(i) * 20.0 - 0.5).collect();
+        let bars = moments(&[true, false, true, false]);
+        let moments: Vec<_> = bars.iter().flat_map(|m| [*m, Moment::Offbeat]).collect();
+        let roots: Vec<_> = chords(&scores, &limits, &moments)
+            .into_iter()
+            .map(|chord| chord.unwrap().root)
+            .collect();
+        assert_eq!(roots, [0, 0, 0, 0, 7, 7, 7, 7]);
+    }
+
+    #[test]
+    fn bars_are_split_in_half() {
+        let mut downbeats = [false; 11];
+        for bar in [1, 5, 8] {
+            downbeats[bar] = true;
+        }
+        let kinds: String = moments(&downbeats)
+            .into_iter()
+            .map(|moment| match moment {
+                Moment::Bar => 'C',
+                Moment::HalfBar => 'M',
+                Moment::Beat => '.',
+                Moment::Offbeat => '-',
+            })
+            .collect();
+        assert_eq!(kinds, ".C.M.C..C..");
     }
 
     #[test]

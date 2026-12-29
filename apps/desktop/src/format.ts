@@ -12,7 +12,7 @@ export const STEM_NAMES: Record<Stem, string> = {
 export const MODEL_NAMES: Record<ModelInfo["name"], string> = {
   htdemucs: "Separação das faixas",
   beats: "Batidas e compassos",
-  chords: "Acordes e tom",
+  "chords-cnn": "Acordes e tom",
   graphics: "Uso da placa de vídeo",
   "whisper-small": "Reconhecimento de letra",
   "htdemucs-6s": "Guitarra e teclado à parte",
@@ -23,10 +23,10 @@ export const MODEL_NAMES: Record<ModelInfo["name"], string> = {
 export const MODEL_HINTS: Record<ModelInfo["name"], string> = {
   htdemucs: "Separa voz, bateria, baixo e outros.",
   beats: "Marca o metrônomo e o BPM.",
-  chords: "Reconhece os acordes de cada música.",
+  "chords-cnn": "Reconhece os acordes de cada música.",
   graphics: "Acelera a separação.",
   "whisper-small": "Reconhece o que é cantado.",
-  "htdemucs-6s": "Separa em 6 faixas em vez de 4.",
+  "htdemucs-6s": "Separa em 6 faixas. As duas a mais são menos limpas.",
   "scnet-xl": "Voz e bateria mais limpas, mas bem mais lenta.",
   "whisper-turbo": "Erra menos palavras, mas bem mais lento.",
   links: "Baixa o áudio do YouTube.",

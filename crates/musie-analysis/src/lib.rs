@@ -12,11 +12,11 @@ use std::path::Path;
 use anyhow::{Context, Result, ensure};
 use musie_domain::{Analysis, Beat};
 use ort::session::Session;
-use ort::session::builder::GraphOptimizationLevel;
+use ort::session::builder::{AutoDevicePolicy, GraphOptimizationLevel};
 use ort::value::TensorRef;
 
 use features::{MEL_BANDS, NOTE_BINS, NOTE_HOP};
-use harmony::LABELS;
+use harmony::{LABELS, Moment};
 
 /// Taxa de amostragem que os dois modelos esperam.
 pub const RATE: usize = 22_050;
@@ -24,8 +24,9 @@ pub const RATE: usize = 22_050;
 /// Quadros que o modelo de batidas recebe por vez, e os de cada borda descartados.
 const BEAT_CHUNK: usize = 1500;
 const BEAT_BORDER: usize = 6;
-/// Quadros que o modelo de acordes recebe por vez.
-const CHORD_CHUNK: usize = 108;
+/// O mesmo para o modelo de acordes, com o máximo de quadros aproveitados por vez.
+const CHORD_CHUNK: usize = 3000;
+const CHORD_BORDER: usize = 200;
 /// Ritmo da faixa de acordes quando a música não tem batidas claras.
 const UNKNOWN_BPM: f64 = 100.0;
 
@@ -59,6 +60,10 @@ pub fn analyze(
     } else {
         vec![false; times.len()]
     };
+    let moments: Vec<_> = harmony::moments(&strong)
+        .into_iter()
+        .flat_map(|moment| [moment, Moment::Offbeat])
+        .collect();
     let end = last + 60.0 / bpm.unwrap_or(UNKNOWN_BPM);
     let limits: Vec<f64> = times
         .iter()
@@ -67,7 +72,7 @@ pub fn analyze(
         .chain([end])
         .map(|time| time * rate)
         .collect();
-    let chords = harmony::chords(&scores, &limits);
+    let chords = harmony::chords(&scores, &limits, &moments);
     Ok(Analysis {
         bpm,
         key: harmony::key(&chords),
@@ -123,6 +128,9 @@ fn loader(runtime: &Path, threads: usize) -> Result<impl Fn(&Path) -> Result<Ses
         .build()?;
     Ok(move |model: &Path| {
         Session::builder(&environment)?
+            // Sem isto, o macOS usaria o CoreML, bem mais lento nestes modelos.
+            .with_auto_device(AutoDevicePolicy::PreferCPU)
+            .map_err(ort::Error::<()>::from)?
             .with_optimization_level(GraphOptimizationLevel::All)
             .map_err(ort::Error::<()>::from)?
             .with_intra_threads(threads)
@@ -163,46 +171,22 @@ fn beat_scores(session: &mut Session, mel: &[f32]) -> Result<[Vec<f32>; 2]> {
     Ok(output)
 }
 
-/// Log-probabilidade de cada acorde em cada quadro, com trechos sobrepostos pela metade.
+/// Log-probabilidade de cada acorde em cada quadro.
 fn chord_scores(session: &mut Session, notes: &[f32]) -> Result<Vec<f32>> {
     let frames = notes.len() / NOTE_BINS;
-    let mut output = vec![0.0f32; frames * LABELS];
-    let mut weights = vec![0.0f32; frames];
-    let silence = 1e-6f32.ln();
-    let mut start = 0;
-    loop {
-        let count = CHORD_CHUNK.min(frames - start);
-        let mut chunk = vec![silence; CHORD_CHUNK * NOTE_BINS];
-        chunk[..count * NOTE_BINS]
-            .copy_from_slice(&notes[start * NOTE_BINS..(start + count) * NOTE_BINS]);
-        let shape = [1, CHORD_CHUNK, NOTE_BINS];
+    let mut output = Vec::with_capacity(frames * LABELS);
+    // Partes iguais: o modelo compara cada uma com a própria média, e uma curta sairia pior.
+    let parts = frames.div_ceil(CHORD_CHUNK);
+    for part in 0..parts {
+        let (from, to) = (frames * part / parts, frames * (part + 1) / parts);
+        let start = from.saturating_sub(CHORD_BORDER);
+        let end = (to + CHORD_BORDER).min(frames);
+        let chunk = &notes[start * NOTE_BINS..end * NOTE_BINS];
         let results = session.run(ort::inputs![
-            "cqt" => TensorRef::from_array_view((shape, chunk.as_slice()))?
+            "cqt" => TensorRef::from_array_view(([1, end - start, NOTE_BINS], chunk))?
         ])?;
         let (_, scores) = results["chords"].try_extract_tensor::<f32>()?;
-        for (i, frame) in scores
-            .as_chunks::<LABELS>()
-            .0
-            .iter()
-            .take(count)
-            .enumerate()
-        {
-            let weight = (i + 1).min(CHORD_CHUNK - i) as f32;
-            weights[start + i] += weight;
-            let target = &mut output[(start + i) * LABELS..][..LABELS];
-            for (total, score) in target.iter_mut().zip(frame) {
-                *total += score * weight;
-            }
-        }
-        if start + CHORD_CHUNK >= frames {
-            break;
-        }
-        start += CHORD_CHUNK / 2;
-    }
-    for (frame, weight) in output.as_chunks_mut::<LABELS>().0.iter_mut().zip(&weights) {
-        for score in frame {
-            *score /= weight;
-        }
+        output.extend_from_slice(&scores[(from - start) * LABELS..(to - start) * LABELS]);
     }
     Ok(output)
 }

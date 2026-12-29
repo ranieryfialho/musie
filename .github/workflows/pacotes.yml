@@ -184,8 +184,7 @@ jobs:
           **Windows:** o instalador ainda não tem assinatura digital. Se aparecer um aviso, escolha "Mais informações" e
           "Executar assim mesmo".
 
-          **macOS (experimental):** foi testado só nas máquinas do GitHub, não em um Mac de verdade. O aplicativo não é
-          registrado na Apple, então o macOS bloqueia a primeira abertura: vá em Ajustes do Sistema > Privacidade e
+          **macOS (experimental):** foi testado quase só nas máquinas do GitHub. O aplicativo não é registrado na Apple, então o macOS bloqueia a primeira abertura: vá em Ajustes do Sistema > Privacidade e
           Segurança e clique em "Abrir Mesmo Assim". Macs com processador Intel não são compatíveis.
           NOTAS
           node tools/latest-json.mjs pacotes prontos

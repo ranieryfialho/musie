@@ -12,7 +12,7 @@ use musie_domain::{Model, Place, Refusal};
 use ort::environment::Environment;
 use ort::memory::DeviceType;
 use ort::session::Session;
-use ort::session::builder::GraphOptimizationLevel;
+use ort::session::builder::{AutoDevicePolicy, GraphOptimizationLevel};
 use ort::value::TensorRef;
 
 const NO_CARD: &str = "nenhuma placa compatível";
@@ -290,6 +290,10 @@ impl Loader {
         ) -> Result<ort::session::builder::SessionBuilder>,
     ) -> Result<Loaded> {
         let builder = Session::builder(&self.environment)?
+            // Sem isto, no macOS o "processador" seria o CoreML: vinte vezes mais lento nestes
+            // modelos e com arredondamento diferente, que reprovaria a placa.
+            .with_auto_device(AutoDevicePolicy::PreferCPU)
+            .map_err(ort::Error::<()>::from)?
             .with_optimization_level(GraphOptimizationLevel::All)
             .map_err(ort::Error::<()>::from)?
             .with_intra_threads(self.threads)
@@ -426,7 +430,14 @@ mod tests {
             bins: 2048,
             frames: 336,
         };
-        let expected = loader.processor().unwrap().run(input).unwrap();
+        let mut processor = loader.processor().unwrap();
+        let started = Instant::now();
+        let expected = processor.run(input).unwrap();
+        let elapsed = started.elapsed();
+        println!("processador: {elapsed:?}");
+        // As máquinas do GitHub levam até 15 s em um trecho de 8 s de música.
+        assert!(elapsed < Duration::from_secs(40), "lento demais");
+        drop(processor);
         let mut card = match loader.graphics(&path("MUSIE_TEST_GRAPHICS")) {
             Err(error) if error.to_string().starts_with(NO_CARD) => {
                 println!("não testado: {error}");

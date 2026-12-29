@@ -137,7 +137,7 @@ e 11 s em vez de 20 s na alta. Na alta o ganho é menor porque uma parte do mode
 
 Depois de separar, o musie reconhece batidas, compassos, acordes e tom. Músicas que já estavam na biblioteca
 passam por isso na primeira vez que forem abertas. Os dois modelos, [Beat This!](https://github.com/CPJKU/beat_this)
-e [BTC](https://github.com/jayg996/BTC-ISMIR19), têm licença MIT; as licenças estão em
+e o de [Jiang e outros](https://github.com/music-x-lab/ISMIR2019-Large-Vocabulary-Chord-Recognition), têm licença MIT; as licenças estão em
 `crates/musie-model/LICENSES`.
 
 O reconhecimento erra às vezes: trechos sem ritmo marcado, inversões e acordes com muitas notas são os casos mais

@@ -9,7 +9,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// Cada item leva a biblioteca de uma versão à seguinte. Nunca altere os antigos.
-const MIGRATIONS: [&str; 6] = [
+const MIGRATIONS: [&str; 7] = [
     "CREATE TABLE songs (
         id TEXT PRIMARY KEY,
         title TEXT NOT NULL,
@@ -38,6 +38,8 @@ const MIGRATIONS: [&str; 6] = [
     CREATE INDEX playlist_items_playlist ON playlist_items (playlist);
     CREATE INDEX playlist_items_song ON playlist_items (song);",
     // O reconhecimento de batidas e acordes mudou: cada música é analisada de novo ao abrir.
+    "UPDATE songs SET analysis = NULL",
+    // Novo modelo de acordes.
     "UPDATE songs SET analysis = NULL",
 ];
 

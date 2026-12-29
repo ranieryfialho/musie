@@ -633,6 +633,8 @@ fn erase(path: &Path) -> io::Result<()> {
 
 /// Termina de apagar os modelos excluídos que ainda estavam abertos.
 fn clear_discarded(models: &Path) {
+    // Modelo de acordes usado até a versão 0.3.0.
+    let _ = fs::remove_file(models.join("chords.onnx"));
     let Ok(entries) = fs::read_dir(models) else {
         return;
     };

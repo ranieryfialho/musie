@@ -170,7 +170,7 @@ impl Place {
                 "Separando no processador, que foi mais rápido que a placa de vídeo"
             }
             Self::Refused(Refusal::Wrong) => {
-                "Separando no processador: a placa de vídeo errou o teste"
+                "Separando no processador: a placa de vídeo ainda não é compatível"
             }
             Self::Refused(Refusal::Failed) => "Separando no processador: a placa de vídeo falhou",
         }

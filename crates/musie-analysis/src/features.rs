@@ -9,14 +9,20 @@ use realfft::num_complex::Complex;
 use crate::RATE;
 
 pub const MEL_BANDS: usize = 128;
-pub const NOTE_BINS: usize = 144;
+pub const NOTE_BINS: usize = 252;
 /// Amostras entre dois quadros do espectro de notas.
-pub const NOTE_HOP: usize = 2048;
+pub const NOTE_HOP: usize = 512;
 
 const MEL_HOP: usize = RATE / crate::rhythm::FPS;
 const MEL_WINDOW: usize = 1024;
-const NOTE_WINDOW: usize = 32_768;
-const BINS_PER_OCTAVE: f64 = 24.0;
+/// Janelas do espectro de notas, das graves às agudas. Cada nota usa a menor em que cabe.
+const NOTE_WINDOWS: [usize; 3] = [32_768, 4096, 512];
+/// Na última, as notas são mais curtas que um quadro: a janela dobra e a fase é ignorada.
+const SHORT_WINDOW: usize = 1024;
+const BINS_PER_OCTAVE: f64 = 36.0;
+const BINS_PER_SEMITONE: f64 = BINS_PER_OCTAVE / 12.0;
+/// Desvio de afinação, em raias, a partir do qual o espectro é refeito.
+const OUT_OF_TUNE: f64 = 0.5;
 /// Dó 1, em Hz.
 const LOWEST_NOTE: f64 = 32.703_195_662_574_83;
 
@@ -150,64 +156,143 @@ fn mel_filters(
         .collect()
 }
 
-/// Espectro com uma raia a cada quarto de tom, em logaritmo, `NOTE_BINS` por quadro.
+/// Espectro com três raias por semitom, `NOTE_BINS` por quadro, acompanhando a afinação da
+/// música, que pode não ser a de 440 Hz.
 pub fn notes(audio: &[f32]) -> Result<Vec<f32>> {
-    let fft = RealFftPlanner::new().plan_fft_forward(NOTE_WINDOW);
-    let kernels = note_kernels()?;
-    let (mut frame, mut bins) = (fft.make_input_vec(), fft.make_output_vec());
-    let mut output = Vec::new();
-    for center in (0..=audio.len()).step_by(NOTE_HOP) {
-        for (i, value) in frame.iter_mut().enumerate() {
-            *value = (center + i)
-                .checked_sub(NOTE_WINDOW / 2)
-                .and_then(|position| audio.get(position))
-                .copied()
-                .unwrap_or(0.0);
+    let spectrum = tuned_notes(audio, 0.0)?;
+    let tuning = tuning(&spectrum);
+    if tuning.abs() < OUT_OF_TUNE {
+        return Ok(spectrum);
+    }
+    tuned_notes(audio, tuning)
+}
+
+/// Desvio da afinação, em raias: onde a energia se concentra dentro de cada semitom.
+fn tuning(spectrum: &[f32]) -> f64 {
+    /// As cinco primeiras oitavas, onde estão as fundamentais.
+    const USEFUL: usize = 180;
+    let mut bins = [0.0f64; USEFUL];
+    for frame in spectrum.as_chunks::<NOTE_BINS>().0 {
+        for (total, value) in bins.iter_mut().zip(frame) {
+            *total += f64::from(*value);
         }
-        fft.process(&mut frame, &mut bins)?;
-        output.extend(kernels.iter().map(|(first, kernel)| {
-            let sum: Complex<f32> = kernel.iter().zip(&bins[*first..]).map(|(k, b)| k * b).sum();
-            (sum.norm() + 1e-6).ln()
-        }));
+    }
+    let turn = std::f64::consts::TAU / BINS_PER_SEMITONE;
+    let sum: Complex<f64> = bins
+        .iter()
+        .enumerate()
+        .map(|(bin, energy)| Complex::from_polar(*energy, bin as f64 * turn))
+        .sum();
+    sum.arg() / turn
+}
+
+fn tuned_notes(audio: &[f32], tuning: f64) -> Result<Vec<f32>> {
+    let frames = audio.len() / NOTE_HOP + 1;
+    let mut output = vec![0.0; frames * NOTE_BINS];
+    let mut shorter = NOTE_WINDOWS.into_iter().skip(1).chain([0]);
+    for longest in NOTE_WINDOWS {
+        let next = shorter.next().unwrap_or(0) as f64;
+        let limit = if longest == NOTE_WINDOWS[0] {
+            f64::INFINITY
+        } else {
+            longest as f64
+        };
+        let range: Vec<usize> = (0..NOTE_BINS)
+            .filter(|note| (next..limit).contains(&(note_length(*note, tuning) - 1e-9)))
+            .collect();
+        let short = longest < SHORT_WINDOW;
+        let window = longest.max(SHORT_WINDOW);
+        let fft = RealFftPlanner::new().plan_fft_forward(window);
+        let kernels = range
+            .iter()
+            .map(|note| note_kernel(*note, tuning, window, short))
+            .collect::<Result<Vec<_>>>()?;
+        let taper: Vec<f32> = (0..window)
+            .map(|i| 0.5 - 0.5 * (TAU * i as f32 / window as f32).cos())
+            .collect();
+        let (mut frame, mut bins) = (fft.make_input_vec(), fft.make_output_vec());
+        for (index, output) in output.as_chunks_mut::<NOTE_BINS>().0.iter_mut().enumerate() {
+            for (i, value) in frame.iter_mut().enumerate() {
+                *value = (index * NOTE_HOP + i)
+                    .checked_sub(window / 2)
+                    .and_then(|position| audio.get(position))
+                    .copied()
+                    .unwrap_or(0.0);
+            }
+            if short {
+                for (value, taper) in frame.iter_mut().zip(&taper) {
+                    *value *= taper;
+                }
+            }
+            fft.process(&mut frame, &mut bins)?;
+            for (note, (first, kernel)) in range.iter().zip(&kernels) {
+                let pairs = kernel.iter().zip(&bins[*first..]);
+                output[*note] = if short {
+                    pairs.map(|(k, b)| k.norm() * b.norm()).sum()
+                } else {
+                    pairs.map(|(k, b)| k * b).sum::<Complex<f32>>().norm()
+                };
+            }
+        }
     }
     Ok(output)
 }
 
-/// Resposta em frequência de cada nota: primeira raia e pesos.
-fn note_kernels() -> Result<Vec<(usize, Vec<Complex<f32>>)>> {
-    let fft = RealFftPlanner::<f32>::new().plan_fft_forward(NOTE_WINDOW);
-    let quality = 1.0 / (2f64.powf(1.0 / BINS_PER_OCTAVE) - 1.0);
-    (0..NOTE_BINS)
-        .map(|note| {
-            let frequency = LOWEST_NOTE * 2f64.powf(note as f64 / BINS_PER_OCTAVE);
-            let length = quality * RATE as f64 / frequency;
-            let start = (-length / 2.0).floor() as isize;
-            let count = ((length / 2.0).floor() as isize - start) as usize;
-            // A nota é complexa: as partes real e imaginária são transformadas em separado.
-            let mut parts = [fft.make_input_vec(), fft.make_input_vec()];
-            // A soma da janela é metade do tamanho; a raiz compensa a duração da nota.
-            let gain = length.sqrt() / (count as f64 / 2.0) / NOTE_WINDOW as f64;
-            for i in 0..count {
-                let window = 0.5 - 0.5 * (i as f64 / count as f64 * std::f64::consts::TAU).cos();
-                let phase = (start + i as isize) as f64 * frequency / RATE as f64;
-                let (sin, cos) = (phase * std::f64::consts::TAU).sin_cos();
-                let position = (NOTE_WINDOW / 2).wrapping_add_signed(start + i as isize);
-                parts[0][position] = (window * cos * gain) as f32;
-                parts[1][position] = (window * sin * gain) as f32;
-            }
-            let mut spectra = [fft.make_output_vec(), fft.make_output_vec()];
-            for (part, spectrum) in parts.iter_mut().zip(&mut spectra) {
-                fft.process(part, spectrum)?;
-            }
-            let kernel: Vec<_> = spectra[0]
-                .iter()
-                .zip(&spectra[1])
-                .map(|(real, imaginary)| (real + imaginary * Complex::i()).conj())
-                .collect();
-            let peak = kernel.iter().map(|k| k.norm()).fold(0.0, f32::max);
-            Ok(trimmed(&kernel, |k| k.norm() > peak * 1e-3))
-        })
-        .collect()
+fn note_frequency(note: usize, tuning: f64) -> f64 {
+    LOWEST_NOTE * 2f64.powf((note as f64 + tuning) / BINS_PER_OCTAVE)
+}
+
+/// Duração da nota analisada, em amostras: as graves precisam de mais tempo.
+fn note_length(note: usize, tuning: f64) -> f64 {
+    let step = 2f64.powf(2.0 / BINS_PER_OCTAVE);
+    (step + 1.0) / (step - 1.0) * RATE as f64 / note_frequency(note, tuning)
+}
+
+/// Resposta em frequência de uma nota: primeira raia e pesos.
+fn note_kernel(
+    note: usize,
+    tuning: f64,
+    window: usize,
+    short: bool,
+) -> Result<(usize, Vec<Complex<f32>>)> {
+    let fft = RealFftPlanner::<f32>::new().plan_fft_forward(window);
+    let frequency = note_frequency(note, tuning);
+    let length = note_length(note, tuning);
+    let start = (-length / 2.0).floor() as isize;
+    let count = ((length / 2.0).floor() as isize - start) as usize;
+    // A nota é complexa: as partes real e imaginária são transformadas em separado.
+    let mut parts = [fft.make_input_vec(), fft.make_input_vec()];
+    // A soma da janela é metade do tamanho; a raiz compensa a duração da nota.
+    let scale = if short {
+        length / (window as f64).sqrt()
+    } else {
+        length.sqrt()
+    };
+    let gain = scale / (count as f64 / 2.0) / window as f64;
+    for i in 0..count {
+        let taper = 0.5 - 0.5 * (i as f64 / count as f64 * std::f64::consts::TAU).cos();
+        let phase = (start + i as isize) as f64 * frequency / RATE as f64;
+        let (sin, cos) = (phase * std::f64::consts::TAU).sin_cos();
+        // As notas mais graves passam um pouco da janela.
+        let position = (window / 2)
+            .checked_add_signed(start + i as isize)
+            .filter(|position| *position < window);
+        if let Some(position) = position {
+            parts[0][position] = (taper * cos * gain) as f32;
+            parts[1][position] = (taper * sin * gain) as f32;
+        }
+    }
+    let mut spectra = [fft.make_output_vec(), fft.make_output_vec()];
+    for (part, spectrum) in parts.iter_mut().zip(&mut spectra) {
+        fft.process(part, spectrum)?;
+    }
+    let kernel: Vec<_> = spectra[0]
+        .iter()
+        .zip(&spectra[1])
+        .map(|(real, imaginary)| (real + imaginary * Complex::i()).conj())
+        .collect();
+    let peak = kernel.iter().map(|k| k.norm()).fold(0.0, f32::max);
+    Ok(trimmed(&kernel, |k| k.norm() > peak * 1e-3))
 }
 
 /// Descarta as pontas sem relevância e devolve onde o que restou começa.
@@ -235,9 +320,26 @@ mod tests {
 
     #[test]
     fn a_note_lands_in_its_bin() {
-        // Lá 3 (220 Hz): 33 semitons acima do dó 1, duas raias por semitom.
-        let spectrum = notes(&tone(220.0)).unwrap();
-        assert_eq!(loudest(&spectrum[20 * NOTE_BINS..21 * NOTE_BINS]), 66);
+        // Lá 3 (220 Hz): 33 semitons acima do dó 1, três raias por semitom. As outras duas
+        // notas usam janelas menores.
+        for (frequency, bin) in [(220.0, 99), (880.0, 171), (3520.0, 243)] {
+            let spectrum = tuned_notes(&tone(frequency), 0.0).unwrap();
+            assert_eq!(loudest(&spectrum[80 * NOTE_BINS..81 * NOTE_BINS]), bin);
+        }
+    }
+
+    #[test]
+    fn follows_the_tuning_of_the_song() {
+        for cents in [-45.0, -30.0, 30.0, 45.0f32] {
+            let audio = tone(220.0 * 2f32.powf(cents / 1200.0));
+            let found = tuning(&tuned_notes(&audio, 0.0).unwrap()) * 100.0 / BINS_PER_SEMITONE;
+            assert!(
+                (found - f64::from(cents)).abs() < 5.0,
+                "{found} em vez de {cents}"
+            );
+            let spectrum = notes(&audio).unwrap();
+            assert_eq!(loudest(&spectrum[80 * NOTE_BINS..81 * NOTE_BINS]), 99);
+        }
     }
 
     #[test]

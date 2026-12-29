@@ -2,6 +2,17 @@
 
 O GitHub usa a seção de cada versão como texto da página de download.
 
+## 0.3.1
+
+- **macOS:** a separação ficava dezenas de vezes mais lenta que o normal, e uma música podia passar de uma hora. Agora
+  ela usa a placa de vídeo do chip Apple ou, se não der, o processador de verdade
+- Acordes mais certos e no tempo da música, com um modelo novo. Em 13 músicas reais, com acordes anotados por pessoas,
+  as trocas de acorde mostradas no lugar certo passaram de 72% para 87%
+- Músicas afinadas um pouco acima ou abaixo do padrão também são reconhecidas
+- Na primeira abertura, o aplicativo baixa o modelo novo (29 MB). As músicas são reconhecidas de novo ao abrir
+- A opção "6 faixas" avisa que guitarra e teclado saem menos limpos que as outras faixas
+- Mensagem mais clara quando a placa de vídeo não serve para a separação
+
 ## 0.3.0
 
 **Novo**

@@ -24,11 +24,12 @@ SOFTWARE.
 
 ----
 
-chords.onnx: BTC, vocabulário amplo (https://github.com/jayg996/BTC-ISMIR19)
+chords-cnn.onnx: Large-Vocabulary Chord Transcription via Chord Structure Decomposition
+(https://github.com/music-x-lab/ISMIR2019-Large-Vocabulary-Chord-Recognition)
 
 MIT License
 
-Copyright (c) 2019 Jonggwon Park
+Copyright (c) 2023 Music X Lab
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

@@ -66,7 +66,7 @@ impl Package {
         match self {
             Self::Separation(model) => model.name(),
             Self::Beats => "beats",
-            Self::Chords => "chords",
+            Self::Chords => "chords-cnn",
             Self::Lyrics(Transcriber::Small) => "whisper-small",
             Self::Lyrics(Transcriber::Turbo) => "whisper-turbo",
             Self::Graphics => "graphics",
@@ -89,7 +89,7 @@ impl Package {
             Self::Separation(Model::ScnetXl) => 214_063_778,
             Self::Separation(Model::Instruments) => 54_996_327,
             Self::Beats => 8_451_101,
-            Self::Chords => 12_229_576,
+            Self::Chords => 28_730_939,
             Self::Lyrics(model) => {
                 let [encoder, decoder, tokenizer] = &lyrics_files(model).1;
                 encoder.bytes + decoder.bytes + tokenizer.bytes
@@ -110,7 +110,7 @@ impl Package {
                 include_bytes!("../htdemucs-6s.recipe.zip")
             }
             Self::Beats => include_bytes!("../beats.recipe.zip"),
-            Self::Chords => include_bytes!("../chords.recipe.zip"),
+            Self::Chords => include_bytes!("../chords-cnn.recipe.zip"),
             Self::Lyrics(_) | Self::Graphics => return None,
         })
     }
@@ -189,13 +189,33 @@ const fn lyrics_files(model: Transcriber) -> (&'static str, [Published; 3]) {
 
 #[derive(Deserialize)]
 struct Recipe {
-    url: String,
-    bytes: u64,
-    sha256: String,
+    #[serde(flatten)]
+    source: Source,
+    /// Arquivos que vêm em seguida, se os pesos estiverem divididos. As posições em bytes
+    /// contam desde o começo do primeiro.
+    #[serde(default)]
+    others: Vec<Source>,
     /// Pesos em meia precisão; senão, em precisão simples.
     half: bool,
     model_sha256: String,
     parts: Vec<Part>,
+}
+
+#[derive(Deserialize)]
+struct Source {
+    url: String,
+    bytes: u64,
+    sha256: String,
+}
+
+impl Recipe {
+    fn sources(&self) -> impl Iterator<Item = &Source> {
+        std::iter::once(&self.source).chain(&self.others)
+    }
+
+    fn bytes(&self) -> u64 {
+        self.sources().map(|source| source.bytes).sum()
+    }
 }
 
 #[derive(Deserialize)]
@@ -231,14 +251,20 @@ pub fn install(
     let recipe: Recipe = serde_json::from_reader(kit.by_name("recipe.json")?)?;
 
     let weights = target.with_extension("pesos.parcial");
+    let piece = target.with_extension("baixando");
     let partial = target.with_extension("parcial");
     let result = (|| {
         let mut done = 0;
-        musie_net::download(&recipe.url, &recipe.sha256, &weights, &mut |count| {
-            done += count;
-            progress(done as f64 / recipe.bytes as f64 * DOWNLOAD_SHARE)
-        })
-        .context("não foi possível baixar o modelo")?;
+        let mut whole = File::create(&weights)?;
+        for source in recipe.sources() {
+            musie_net::download(&source.url, &source.sha256, &piece, &mut |count| {
+                done += count;
+                progress(done as f64 / recipe.bytes() as f64 * DOWNLOAD_SHARE)
+            })
+            .context("não foi possível baixar o modelo")?;
+            std::io::copy(&mut File::open(&piece)?, &mut whole)?;
+        }
+        drop(whole);
         let mut weights = File::open(&weights)?;
         let file = File::create(&partial)?;
         assemble(&recipe, kit.by_name("graph.bin")?, &mut weights, &file)
@@ -247,6 +273,7 @@ pub fn install(
         fs::rename(&partial, target)?;
         progress(1.0)
     })();
+    let _ = fs::remove_file(&piece);
     let _ = fs::remove_file(&weights);
     let _ = fs::remove_file(&partial);
     result
@@ -413,8 +440,12 @@ mod tests {
                 })
                 .sum();
             assert_eq!(graph, kit.by_name("graph.bin").unwrap().size());
-            assert!(recipe.url.starts_with("https://"));
-            assert_eq!(recipe.bytes, package.bytes());
+            assert!(
+                recipe
+                    .sources()
+                    .all(|source| source.url.starts_with("https://"))
+            );
+            assert_eq!(recipe.bytes(), package.bytes());
         }
     }
 }

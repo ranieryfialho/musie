@@ -56,7 +56,7 @@ fn recognizes_a_known_song() {
     let analysis = analyze(
         &song(),
         &data.join("models/beats.onnx"),
-        &data.join("models/chords.onnx"),
+        &data.join("models/chords-cnn.onnx"),
         &data.join("lib/libonnxruntime.so"),
         2,
     )

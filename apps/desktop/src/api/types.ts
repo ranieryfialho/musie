@@ -135,7 +135,7 @@ export interface Plan {
 
 /** Item que o aplicativo baixa: um modelo ou, em `links`, os programas do YouTube. */
 export interface ModelInfo {
-  name: Model | "htdemucs-6s" | Transcriber | "beats" | "chords" | "graphics" | "links";
+  name: Model | "htdemucs-6s" | Transcriber | "beats" | "chords-cnn" | "graphics" | "links";
   /** Tamanho do download. */
   bytes: number;
   /** Espaço ocupado, se estiver instalado. */
